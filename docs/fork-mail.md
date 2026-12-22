@@ -308,6 +308,8 @@ into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
   - Outlook search: HTTP 400, a probe bug. The probe quoted the word and the URL quotes the
     query again. The app strips quotes before building its query, so it was not affected. The
     probe now builds the query the app's way.
+  - Read-only run again after the fix: Outlook search 25 hits (558 ms); the rest as above
+    (Inbox delta 10.4 s, files 114 ms).
 
 - **Phase 0 access check, 22 Dec 2026, on the owner's work account** (`teams-probe mail-access`):
   `Mail.ReadWrite` granted (HTTP 200), `Mail.Send` not granted (the token Microsoft gives the
