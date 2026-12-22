@@ -295,6 +295,20 @@ into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
 
 ## Findings
 
+- **Live run on the owner's work account, 22 Dec 2026** (`teams-probe mail-sync --search …
+  --draft-to <the owner's test address>`; counts and timings only):
+  - Folders: 14, all six well-known ones found (3.5 s).
+  - Inbox delta from scratch: 21 pages, 1,006 messages, first page in 4.9 s, all in 22.6 s,
+    delta link kept. Again right after: 1 page, 0 changes (0.8 s).
+  - Older page: 50 messages (1.1 s). Body: HTML, 5.4 KB (250 ms). Local search: 193 µs.
+  - Files of a message: 11 listed, 10 inline, all with a content id (216 ms); one fetched
+    (541 bytes against 789 listed: Outlook's size counts the attachment's metadata).
+  - Draft: saved to Outlook with its file (632 ms), Outlook listed the file, discarded to
+    Deleted Items. Nothing was sent.
+  - Outlook search: HTTP 400, a probe bug. The probe quoted the word and the URL quotes the
+    query again. The app strips quotes before building its query, so it was not affected. The
+    probe now builds the query the app's way.
+
 - **Phase 0 access check, 22 Dec 2026, on the owner's work account** (`teams-probe mail-access`):
   `Mail.ReadWrite` granted (HTTP 200), `Mail.Send` not granted (the token Microsoft gives the
   Teams web client does not carry it). Mail is therefore read and triage only: no send,

@@ -136,10 +136,9 @@ pub async fn check(graph: Graph, word: Option<&str>, draft_to: Option<&str>) -> 
     }
     if let Some(word) = word {
         let started = Instant::now();
-        match api
-            .search(None, &format!("\"{}\"", word.replace('"', "")))
-            .await
-        {
+        // The query the app sends; the URL puts the quotes around it.
+        let kql = mail::SearchQuery::parse(word).kql().unwrap_or_default();
+        match api.search(None, &kql).await {
             Ok(found) => println!(
                 "outlook search {} hits ({} ms)",
                 found.len(),
