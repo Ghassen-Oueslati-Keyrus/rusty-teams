@@ -7,7 +7,7 @@ use std::time::Instant;
 use gpui_kit::*;
 
 use super::NotificationCenter;
-use crate::mail_slot::{
+use state::mail_slot::{
     MAIL_TOAST_PREFIX, MailSwitchHit, NewMail, open_mail_from_switcher, take_new_mail,
 };
 

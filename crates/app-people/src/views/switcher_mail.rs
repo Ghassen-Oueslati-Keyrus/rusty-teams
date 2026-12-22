@@ -10,8 +10,8 @@ use super::switcher::{Switcher, SwitcherEvent, parse_snippet};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::i18n::tr;
-use crate::mail_slot::{MailSwitchHit, open_mail_from_switcher, search_mail_for_switcher};
 use crate::theme;
+use state::mail_slot::{MailSwitchHit, open_mail_from_switcher, search_mail_for_switcher};
 
 /// Searches Mail for the switcher, when this org has Mail, and hands the hits to `apply`.
 pub(super) fn search(

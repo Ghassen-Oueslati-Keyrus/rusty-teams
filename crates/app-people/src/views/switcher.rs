@@ -152,7 +152,7 @@ pub struct Switcher {
     search_session: SearchSession,
     generation: u64,
     rows_scroll: ScrollHandle,
-    mail_hits: Vec<crate::mail_slot::MailSwitchHit>, // fork: mail
+    mail_hits: Vec<state::mail_slot::MailSwitchHit>, // fork: mail
     highlighted: usize,
     navigated: bool,
     _subscription: Subscription,

@@ -3,7 +3,9 @@
 
 pub mod views;
 
-pub use app_widgets::*;
+use app_base::theme;
+use app_widgets::i18n;
+use state::{app_state, data};
 
 /// For the shell: where an account's mail database lives, to read the rail badge early.
 pub use app_mail_state::{MailState, mail_database_path, switcher_search};

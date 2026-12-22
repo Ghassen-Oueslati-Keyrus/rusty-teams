@@ -224,7 +224,7 @@ impl NotificationCenter {
         let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
             this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
         });
-        cx.observe_global::<crate::mail_slot::MailArrivals>(|this, cx| this.present_new_mail(cx))
+        cx.observe_global::<state::mail_slot::MailArrivals>(|this, cx| this.present_new_mail(cx))
             .detach(); // fork: mail
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
             // Locale changes the presence title; force a tray sync.
