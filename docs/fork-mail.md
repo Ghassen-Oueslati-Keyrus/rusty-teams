@@ -18,6 +18,7 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | File | What |
 |---|---|
 | `crates/graph/src/mail.rs` | Graph mail calls. Scopes `Mail.ReadWrite` and `Mail.Send`, named exactly. |
+| `scripts/fork-mail-bench.py` | Startup, memory, CPU and scroll bench of `--demo` on Xvfb. |
 | `crates/cli/src/mail_access.rs` | Read-only check: Inbox unread count with `Mail.ReadWrite`, a `Mail.Send` token without sending. Prints granted or not, HTTP status and Graph's error code only. |
 
 ## Syncing with upstream
@@ -30,6 +31,46 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 3. Conflicts elsewhere: keep upstream's change and put the `// fork: mail` block back.
 4. `cargo t mail`, `cargo t crate_layers`, `cargo t layout_guard`.
 5. `cargo run -p app -- --demo` and open Mail.
+
+## Performance baseline
+
+Taken on 22 Dec 2026 at `fec2edeb` (upstream `015d88b` plus the access check, which adds no
+code the app runs). Intel Core Ultra 7 165U, 14 threads, 30 GB, Ubuntu 24.04. Rust 1.100.1,
+clang 21.1.8, mold.
+
+Startup, memory, CPU and scrolling: `scripts/fork-mail-bench.py --bin target/release/teams
+--runs 7 --idle 30` (release build, `--demo`, private Xvfb with software Vulkan, throwaway XDG
+folders; one warm-up run discarded). Median and range of 7 runs, none failed. Raw runs in
+`target/fork-mail-bench/baseline-fec2edeb.json`.
+
+| Measure | Median | Range |
+|---|---|---|
+| First paint after process start | 416.5 ms | 402.6 to 438.8 ms |
+| RSS after 45 s, Mail never opened | 362.6 MB | 360.8 to 364.2 MB |
+| PSS after 45 s | 308.6 MB | 306.8 to 310.0 MB |
+| CPU over 30 s of the demo scene | 149.3 % | 141.9 to 153.0 % |
+| Frames drawn in those 30 s | 375 | 358 to 388 |
+| Scroll (conversation, then chat list): longest prepaint to paint | 11.62 ms | 10.47 to 13.84 ms |
+| Scroll: longest gap between frames | 129.7 ms | 128.2 to 131.8 ms |
+
+Caveats:
+
+- The demo is never idle: a meeting timer, typing dots and a build spinner draw about 12 frames
+  a second, and software rendering makes each frame cost CPU. "Idle CPU" is that scene's cost.
+  It varies by about 5 % between runs, so smaller changes do not show.
+- Times are software rendering. Scrolling the existing chat list already takes 10.5 to 13.8 ms
+  of UI-thread layout and paint, so the 8 ms limit has to be checked on a real GPU.
+- The first paint is warm-cache (the page cache is not dropped: that needs root).
+
+Incremental `cargo build -p app` after a one-line edit, `scripts/time-rebuild.sh --runs 3`,
+fastest of 3:
+
+| Edit in | App build |
+|---|---|
+| `crates/app/src/views/shell.rs` | 4.9 s (CPU 1.8 s) |
+| `crates/app-sidebar/src/views/rail.rs` | 5.3 s (CPU 2.0 s) |
+| `crates/app-calendar/src/views/mod.rs` | 4.8 s (CPU 1.9 s) |
+| `crates/graph/src/mail.rs` | 13.2 s (CPU 19.4 s) |
 
 ## Findings
 
