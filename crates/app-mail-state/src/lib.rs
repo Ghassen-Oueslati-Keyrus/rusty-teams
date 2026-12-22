@@ -31,6 +31,8 @@ pub const LIST_PAGE: usize = 100;
 pub const LIST_PREFETCH: usize = 30;
 const VISIBLE_POLL: Duration = Duration::from_secs(60);
 const HIDDEN_POLL: Duration = Duration::from_secs(5 * 60);
+/// Conversations after the open one whose newest body is fetched ahead.
+pub const PREFETCH_AHEAD: usize = 2;
 /// A move waits this long before it goes to Outlook, as long as its notice offers Undo.
 const UNDO_HOLD: Duration = Duration::from_secs(6);
 /// Read and flag changes wait this long, so quick toggles send once.
@@ -83,6 +85,8 @@ pub struct MailState {
     bodies: HashMap<String, Arc<PreparedBody>>,
     body_order: VecDeque<String>,
     loading_bodies: HashSet<String>,
+    /// Bodies fetched ahead for the next conversations, by message id.
+    prefetch: HashMap<String, Prefetch>,
     failed_bodies: HashSet<String>,
     pictures_shown: HashSet<String>,
     visible: bool,
@@ -165,6 +169,7 @@ impl MailState {
             bodies: HashMap::new(),
             body_order: VecDeque::new(),
             loading_bodies: HashSet::new(),
+            prefetch: HashMap::new(),
             failed_bodies: HashSet::new(),
             pictures_shown: HashSet::new(),
             visible: false,
@@ -896,13 +901,103 @@ impl MailState {
         self.selected = Some(key);
         self.thread.clear();
         self.expanded.clear();
+        self.prefetch_next(cx);
         self.refresh_thread(cx);
         cx.notify();
+    }
+
+    /// Fetches ahead the newest body of the next two conversations, so the arrow keys open
+    /// them at once. Moving on cancels what is no longer next, request included.
+    fn prefetch_next(&mut self, cx: &mut Context<Self>) {
+        let index = self
+            .selected
+            .as_ref()
+            .and_then(|key| self.rows.iter().position(|row| &row.key == key));
+        let Some(index) = index else {
+            self.prefetch.clear();
+            return;
+        };
+        let current = self.rows[index].latest_id.clone();
+        let next: Vec<String> = self
+            .rows
+            .iter()
+            .skip(index + 1)
+            .take(PREFETCH_AHEAD)
+            .map(|row| row.latest_id.clone())
+            .collect();
+        // The one just opened keeps its fetch: the reading pane waits for it.
+        self.prefetch
+            .retain(|id, _| *id == current || next.contains(id));
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        for id in next {
+            if self.bodies.contains_key(&id)
+                || self.loading_bodies.contains(&id)
+                || self.prefetch.contains_key(&id)
+            {
+                continue;
+            }
+            let (store, api, fetch_id) = (store.clone(), self.api.clone(), id.clone());
+            let work = async move {
+                let body = match (store.body(&fetch_id)?, api) {
+                    (Some(body), _) => body,
+                    (None, Some(api)) => {
+                        let body = mail::MailApi::body(&*api, &fetch_id).await?;
+                        store.set_body(&fetch_id, &body, Utc::now())?;
+                        body
+                    }
+                    (None, None) => return Ok(None),
+                };
+                mail::Result::Ok(Some(body::prepare(&body)))
+            };
+            let (fetching, abort): (Task<Option<_>>, _) = if self.api.is_some() {
+                let (receiver, abort) = app_base::runtime::spawn_abortable(work);
+                (
+                    cx.background_spawn(async move { receiver.await.ok() }),
+                    Some(abort),
+                )
+            } else {
+                (cx.background_spawn(async move { Some(work.await) }), None)
+            };
+            let task = cx.spawn({
+                let id = id.clone();
+                async move |this, cx| {
+                    let fetched = fetching.await;
+                    this.update(cx, |this, cx| {
+                        if this.prefetch.remove(&id).is_none() {
+                            return;
+                        }
+                        let waiting = this.thread.iter().any(|message| message.id == id);
+                        match fetched {
+                            Some(Ok(Some(prepared))) => {
+                                this.cache_body(id, prepared);
+                                if waiting {
+                                    cx.notify();
+                                }
+                            }
+                            // Nothing ahead to show; the reading pane asks again if it needs it.
+                            _ if waiting => this.load_body(id, cx),
+                            _ => {}
+                        }
+                    })
+                    .ok();
+                }
+            });
+            self.prefetch.insert(
+                id,
+                Prefetch {
+                    _abort: abort.map(AbortOnDrop),
+                    _task: task,
+                },
+            );
+        }
     }
 
     /// Closes the reading pane, for Back in a narrow window.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
+        self.prefetch.clear();
         self.thread.clear();
         self.expanded.clear();
         cx.notify();
@@ -1011,6 +1106,10 @@ impl MailState {
             self.touch_body(&message_id);
             return;
         }
+        if self.prefetch.contains_key(&message_id) {
+            // On its way already.
+            return;
+        }
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -1102,12 +1201,26 @@ impl MailState {
     }
 
     pub fn is_loading_body(&self, message_id: &str) -> bool {
-        self.loading_bodies.contains(message_id)
+        self.loading_bodies.contains(message_id) || self.prefetch.contains_key(message_id)
     }
 
     /// The `AppState` this mail belongs to.
     pub fn app(&self) -> Option<Entity<AppState>> {
         self.app.upgrade()
+    }
+}
+
+/// A body fetch ahead of the reader. Dropping it cancels the fetch, request included.
+struct Prefetch {
+    _abort: Option<AbortOnDrop>,
+    _task: Task<()>,
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

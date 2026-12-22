@@ -12,8 +12,8 @@ use graph::WellKnownFolder;
 use mail::MAIL_DATABASE_FILE;
 
 use super::{
-    LIST_PAGE, ListEnd, MailState, MailStatus, RowAction, body, existing_mail, mail,
-    mail_database_path,
+    LIST_PAGE, ListEnd, MailState, MailStatus, PREFETCH_AHEAD, RowAction, body, existing_mail,
+    mail, mail_database_path,
 };
 
 fn demo_app(cx: &mut TestAppContext) -> Entity<AppState> {
@@ -304,4 +304,29 @@ fn read_only_mode_changes_no_mail(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(row_unread(&mail, "demo-conv-budget", cx), Some(1));
+}
+
+#[gpui_kit::test]
+fn the_next_two_bodies_wait_ready_and_no_more(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let latest: Vec<String> = cx.update(|cx| {
+        mail.read(cx)
+            .rows()
+            .iter()
+            .map(|row| row.latest_id.clone())
+            .collect()
+    });
+    let first = cx.update(|cx| mail.read(cx).rows()[0].key.clone());
+    mail.update(cx, |mail, cx| mail.select(first, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        for id in &latest[1..=PREFETCH_AHEAD] {
+            assert!(mail.body(id).is_some(), "fetched ahead");
+        }
+        assert!(
+            mail.body(&latest[PREFETCH_AHEAD + 1]).is_none(),
+            "only the next two"
+        );
+    });
 }

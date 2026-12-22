@@ -64,6 +64,8 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
   nothing and shows no action buttons.
 - Keys on the page: up and down move and open, Enter opens the first conversation, Esc closes the
   reading pane, Delete moves the open conversation to Deleted Items.
+- Opening a conversation fetches ahead the newest body of the next two; moving on cancels the
+  fetches that are no longer next, request included.
 
 ## Syncing with upstream
 
