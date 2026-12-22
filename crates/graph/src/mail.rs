@@ -3,16 +3,19 @@
 //!
 //! The app asks for exactly `Mail.ReadWrite`: `fetch.js` matches scope names literally, so
 //! `Mail.Read` is refused even where `Mail.ReadWrite` is granted. The Teams web client is not
-//! granted `Mail.Send`, so nothing here sends mail.
+//! granted `Mail.Send`: [`Graph::send_mail_draft`] asks for it on its own and is only offered
+//! where [`Graph::can_send_mail`] found it granted. Drafts need only `Mail.ReadWrite`.
 //!
 //! Every request asks for immutable ids (`Prefer: IdType="ImmutableId"`): a message keeps its
 //! id when it moves to another folder, so a move queued offline and a flag queued after it name
 //! the same message.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use session::{ApiResponse, Method, Request, Scope};
+use session::{ApiResponse, App, Method, Request, Scope};
 
 use crate::client::{Graph, ensure_graph_url};
 use crate::error::{Error, Result};
@@ -317,6 +320,204 @@ impl Graph {
         Ok(())
     }
 
+    /// Whether the session can get a `Mail.Send` token. Asks for a token only; sends nothing.
+    pub async fn can_send_mail(&self) -> bool {
+        self.session()
+            .access_token(App::Teams, &Scope::graph(MAIL_SEND_SCOPE), false)
+            .await
+            .is_ok()
+    }
+
+    /// Outlook's draft of a reply, reply all or forward, in Drafts: recipients, subject and
+    /// quoted history as Outlook makes them.
+    pub async fn create_reply_draft(&self, message_id: &str, kind: ReplyKind) -> Result<MailDraft> {
+        let url = urls::mail_create_response(message_id, kind.action());
+        let request = mail_request(
+            Method::Post,
+            url.clone(),
+            Some(json!({})),
+            &[HTML_BODY_PREFERENCE],
+        );
+        let body = self.mail_send(request).await?.body;
+        parse_draft(&body).ok_or_else(|| session::Error::api(200, &url, Value::Null).into())
+    }
+
+    /// A new draft in Drafts.
+    pub async fn create_mail_draft(&self, content: &DraftContent) -> Result<MailDraft> {
+        let url = urls::mail_messages();
+        let request = mail_request(
+            Method::Post,
+            url.clone(),
+            Some(content.body()),
+            &[HTML_BODY_PREFERENCE],
+        );
+        let body = self.mail_send(request).await?.body;
+        parse_draft(&body).ok_or_else(|| session::Error::api(200, &url, Value::Null).into())
+    }
+
+    pub async fn update_mail_draft(&self, draft_id: &str, content: &DraftContent) -> Result<()> {
+        self.mail_send(mail_request(
+            Method::Patch,
+            urls::mail_message(draft_id),
+            Some(content.body()),
+            &[],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Sends a saved draft. Needs `Mail.Send`, asked for here only.
+    pub async fn send_mail_draft(&self, draft_id: &str) -> Result<()> {
+        let url = urls::mail_send_draft(draft_id);
+        ensure_graph_url(&url)?;
+        self.session()
+            .send(
+                mail_request(Method::Post, url, None, &[]),
+                &Scope::graph(MAIL_SEND_SCOPE),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The attachments of a message, without their content.
+    pub async fn mail_attachments(&self, message_id: &str) -> Result<Vec<MailAttachment>> {
+        let url = format!(
+            "{}?$select={ATTACHMENT_FIELDS}",
+            urls::mail_attachments(message_id)
+        );
+        let body = self
+            .mail_send(mail_request(Method::Get, url, None, &[]))
+            .await?
+            .body;
+        Ok(parse_attachments(&body))
+    }
+
+    /// The bytes of one attachment.
+    pub async fn mail_attachment_bytes(
+        &self,
+        message_id: &str,
+        attachment_id: &str,
+    ) -> Result<Vec<u8>> {
+        let url = format!(
+            "{}/$value",
+            urls::mail_attachment(message_id, attachment_id)
+        );
+        ensure_graph_url(&url)?;
+        let mut request = Request::binary_get(url.clone());
+        request
+            .headers
+            .push(("Prefer".into(), IMMUTABLE_IDS.to_owned()));
+        let answer = self.session().send(request, &Self::mail_scope()).await?;
+        answer
+            .body
+            .get("base64")
+            .and_then(Value::as_str)
+            .and_then(|encoded| STANDARD.decode(encoded).ok())
+            .ok_or_else(|| session::Error::api(200, &url, Value::Null).into())
+    }
+
+    /// Attaches a file to a draft: in one request up to 3 MB, through an upload session above.
+    /// `content_id` makes it an inline picture the body names as `cid:`.
+    pub async fn add_mail_attachment(
+        &self,
+        draft_id: &str,
+        name: &str,
+        content_type: &str,
+        bytes: &[u8],
+        content_id: Option<&str>,
+    ) -> Result<MailAttachment> {
+        if bytes.len() <= ATTACHMENT_INLINE_LIMIT {
+            let mut item = json!({
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": name,
+                "contentType": content_type,
+                "contentBytes": STANDARD.encode(bytes),
+                "isInline": content_id.is_some(),
+            });
+            if let Some(content_id) = content_id {
+                item["contentId"] = json!(content_id);
+            }
+            let body = self
+                .mail_send(mail_request(
+                    Method::Post,
+                    urls::mail_attachments(draft_id),
+                    Some(item),
+                    &[],
+                ))
+                .await?
+                .body;
+            return parse_attachment(&body)
+                .ok_or_else(|| Error::Upload("no attachment in the answer".into()));
+        }
+        let mut item = json!({
+            "attachmentType": "file",
+            "name": name,
+            "size": bytes.len(),
+            "isInline": content_id.is_some(),
+        });
+        if let Some(content_id) = content_id {
+            item["contentId"] = json!(content_id);
+        }
+        let created = self
+            .mail_send(mail_request(
+                Method::Post,
+                urls::mail_attachment_upload_session(draft_id),
+                Some(json!({ "AttachmentItem": item })),
+                &[],
+            ))
+            .await?
+            .body;
+        let upload_url = created
+            .get("uploadUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Upload("no upload URL in the answer".into()))?
+            .to_owned();
+        ensure_outlook_upload_url(&upload_url)?;
+        let total = bytes.len();
+        let mut start = 0;
+        let mut last = Value::Null;
+        while start < total {
+            let end = (start + ATTACHMENT_CHUNK).min(total);
+            let request = Request::anonymous_bytes(
+                Method::Put,
+                upload_url.clone(),
+                vec![(
+                    "Content-Range".to_owned(),
+                    crate::files::content_range(start as u64, end as u64 - 1, total as u64),
+                )],
+                STANDARD.encode(&bytes[start..end]),
+            );
+            last = self
+                .session()
+                .send(request, &Self::mail_scope())
+                .await?
+                .body;
+            start = end;
+        }
+        // The last answer names the attachment where Outlook gives it; else the list does.
+        if let Some(found) = parse_attachment(&last) {
+            return Ok(found);
+        }
+        self.mail_attachments(draft_id)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|attachment| attachment.name == name && attachment.size == total as u64)
+            .ok_or_else(|| Error::Upload("the attachment did not arrive".into()))
+    }
+
+    /// Takes an attachment off a draft.
+    pub async fn remove_mail_attachment(&self, draft_id: &str, attachment_id: &str) -> Result<()> {
+        self.mail_send(mail_request(
+            Method::Delete,
+            urls::mail_attachment(draft_id, attachment_id),
+            None,
+            &[],
+        ))
+        .await?;
+        Ok(())
+    }
+
     /// Moves a message to `folder_id`. With immutable ids it keeps its id.
     pub async fn move_mail(&self, message_id: &str, folder_id: &str) -> Result<()> {
         self.mail_send(mail_request(
@@ -328,6 +529,99 @@ impl Graph {
         .await?;
         Ok(())
     }
+}
+
+/// Which draft Outlook makes from a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReplyKind {
+    Reply,
+    ReplyAll,
+    Forward,
+}
+
+impl ReplyKind {
+    fn action(self) -> &'static str {
+        match self {
+            ReplyKind::Reply => "createReply",
+            ReplyKind::ReplyAll => "createReplyAll",
+            ReplyKind::Forward => "createForward",
+        }
+    }
+}
+
+/// A draft as Outlook holds it. For a reply, the body is Outlook's: the quoted history below
+/// an empty space for the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailDraft {
+    pub id: String,
+    pub conversation_id: Option<String>,
+    pub subject: String,
+    pub to: Vec<MailAddress>,
+    pub cc: Vec<MailAddress>,
+    pub bcc: Vec<MailAddress>,
+    pub body: MailBody,
+    pub web_link: Option<String>,
+}
+
+/// What a save writes to a draft.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftContent {
+    pub subject: String,
+    pub to: Vec<MailAddress>,
+    pub cc: Vec<MailAddress>,
+    pub bcc: Vec<MailAddress>,
+    pub html: String,
+}
+
+impl DraftContent {
+    fn body(&self) -> Value {
+        let recipients = |list: &[MailAddress]| -> Vec<Value> {
+            list.iter()
+                .map(|address| {
+                    json!({ "emailAddress": { "name": address.name, "address": address.address } })
+                })
+                .collect()
+        };
+        json!({
+            "subject": self.subject,
+            "toRecipients": recipients(&self.to),
+            "ccRecipients": recipients(&self.cc),
+            "bccRecipients": recipients(&self.bcc),
+            "body": { "contentType": "html", "content": self.html },
+        })
+    }
+}
+
+/// A file attached to a message. `content_id` names an inline picture (`cid:`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailAttachment {
+    pub id: String,
+    pub name: String,
+    pub content_type: String,
+    pub size: u64,
+    pub is_inline: bool,
+    pub content_id: Option<String>,
+}
+
+/// Larger files go through an upload session; smaller ones in one request.
+pub const ATTACHMENT_INLINE_LIMIT: usize = 3 * 1024 * 1024;
+/// Outlook takes upload chunks of at most 4 MB; a multiple of 320 KiB stays safe.
+const ATTACHMENT_CHUNK: usize = 10 * 320 * 1024;
+const ATTACHMENT_FIELDS: &str =
+    "id,name,contentType,size,isInline,microsoft.graph.fileAttachment/contentId";
+
+/// An upload session URL comes from the answer: data goes only to Outlook's own hosts.
+fn ensure_outlook_upload_url(url: &str) -> Result<()> {
+    let refused = || Error::Upload("upload URL outside Outlook".into());
+    let rest = url.strip_prefix("https://").ok_or_else(refused)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let outlook = ["outlook.office.com", "outlook.office365.com"]
+        .iter()
+        .any(|allowed| authority.eq_ignore_ascii_case(allowed));
+    if !outlook {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 fn parse_unread_count(body: &Value) -> Option<u64> {
@@ -465,9 +759,119 @@ pub fn parse_body(item: &Value) -> Option<MailBody> {
     })
 }
 
+pub fn parse_draft(item: &Value) -> Option<MailDraft> {
+    Some(MailDraft {
+        id: item.get("id")?.as_str()?.to_owned(),
+        conversation_id: item
+            .get("conversationId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        subject: text(item, "subject"),
+        to: addresses(item, "toRecipients"),
+        cc: addresses(item, "ccRecipients"),
+        bcc: addresses(item, "bccRecipients"),
+        body: parse_body(item).unwrap_or(MailBody {
+            html: true,
+            content: String::new(),
+        }),
+        web_link: item
+            .get("webLink")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    })
+}
+
+fn parse_attachment(item: &Value) -> Option<MailAttachment> {
+    Some(MailAttachment {
+        id: item.get("id")?.as_str()?.to_owned(),
+        name: text(item, "name"),
+        content_type: text(item, "contentType"),
+        size: item.get("size").and_then(Value::as_u64).unwrap_or(0),
+        is_inline: item
+            .get("isInline")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        content_id: item
+            .get("contentId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(|id| id.trim_matches(['<', '>']).to_owned()),
+    })
+}
+
+pub fn parse_attachments(body: &Value) -> Vec<MailAttachment> {
+    body.get("value")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(parse_attachment)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_draft_keeps_outlooks_recipients_and_quote() {
+        let draft = parse_draft(&json!({
+            "id": "draft-1",
+            "conversationId": "conv-1",
+            "subject": "RE: Quarterly numbers",
+            "toRecipients": [{ "emailAddress": { "name": "Ada Example", "address": "ada@example.com" } }],
+            "ccRecipients": [],
+            "bccRecipients": [],
+            "body": { "contentType": "html", "content": "<p></p><hr><p>From: Ada</p>" }
+        }))
+        .unwrap();
+        assert_eq!(draft.to[0].address, "ada@example.com");
+        assert!(draft.body.html && draft.body.content.contains("<hr>"));
+    }
+
+    #[test]
+    fn a_save_writes_every_recipient_list_and_an_html_body() {
+        let content = DraftContent {
+            subject: "Hello".into(),
+            to: vec![MailAddress {
+                name: "Ada".into(),
+                address: "ada@example.com".into(),
+            }],
+            cc: Vec::new(),
+            bcc: vec![MailAddress {
+                name: String::new(),
+                address: "grace@example.com".into(),
+            }],
+            html: "<p>Hi</p>".into(),
+        };
+        let body = content.body();
+        assert_eq!(
+            body["toRecipients"][0]["emailAddress"]["address"],
+            "ada@example.com"
+        );
+        assert_eq!(body["bccRecipients"].as_array().unwrap().len(), 1);
+        assert_eq!(body["ccRecipients"].as_array().unwrap().len(), 0);
+        assert_eq!(body["body"]["contentType"], "html");
+    }
+
+    #[test]
+    fn attachments_name_their_inline_pictures() {
+        let found = parse_attachments(&json!({ "value": [
+            { "id": "a1", "name": "chart.png", "contentType": "image/png", "size": 2048,
+              "isInline": true, "contentId": "<chart@example>" },
+            { "id": "a2", "name": "notes.pdf", "contentType": "application/pdf", "size": 9000,
+              "isInline": false }
+        ]}));
+        assert_eq!(found[0].content_id.as_deref(), Some("chart@example"));
+        assert!(found[1].content_id.is_none() && !found[1].is_inline);
+    }
+
+    #[test]
+    fn uploads_go_to_outlook_only() {
+        assert!(ensure_outlook_upload_url("https://outlook.office.com/api/v2.0/Users('x')/Messages('y')/AttachmentSessions('z')?authtoken=t").is_ok());
+        assert!(ensure_outlook_upload_url("https://evil.example.com/upload").is_err());
+        assert!(ensure_outlook_upload_url("http://outlook.office.com/upload").is_err());
+        assert!(ensure_outlook_upload_url("https://user@outlook.office.com/upload").is_err());
+    }
 
     fn message(id: &str) -> Value {
         json!({

@@ -391,6 +391,31 @@ pub fn mail_message(message: &str) -> String {
 pub fn mail_move(message: &str) -> String {
     format!("{}/move", mail_message(message))
 }
+
+pub fn mail_messages() -> String {
+    format!("{GRAPH}/v1.0/me/messages")
+}
+
+/// `createReply`, `createReplyAll` or `createForward` of a message.
+pub fn mail_create_response(message: &str, action: &str) -> String {
+    format!("{}/{action}", mail_message(message))
+}
+
+pub fn mail_send_draft(message: &str) -> String {
+    format!("{}/send", mail_message(message))
+}
+
+pub fn mail_attachments(message: &str) -> String {
+    format!("{}/attachments", mail_message(message))
+}
+
+pub fn mail_attachment(message: &str, attachment: &str) -> String {
+    format!("{}/{}", mail_attachments(message), segment(attachment))
+}
+
+pub fn mail_attachment_upload_session(message: &str) -> String {
+    format!("{}/createUploadSession", mail_attachments(message))
+}
 // fork: mail end
 
 #[cfg(test)]
