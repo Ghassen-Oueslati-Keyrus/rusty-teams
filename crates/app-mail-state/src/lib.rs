@@ -9,16 +9,19 @@ pub mod body;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use app_base::ui_locale::{tr, tr_args};
 use chrono::Utc;
 use gpui_kit::*;
 use graph::{Graph, WellKnownFolder};
 use mail::{
-    ApiError, FolderRow, Limited, ListRow, MAIL_DATABASE_FILE, MailStore, MessageDetail, SyncConfig,
+    ApiError, FolderRow, Limited, ListRow, MAIL_DATABASE_FILE, MailStore, MessageDetail,
+    SyncConfig, Triage, Undo,
 };
 use state::app_state::{AppState, Mode};
 use state::backend::ConnectionState;
+use state::notice::NoticeAction;
 
 pub use body::{BodyImage, BodyPart, ImageKind, PreparedBody};
 
@@ -28,10 +31,12 @@ pub const LIST_PAGE: usize = 100;
 pub const LIST_PREFETCH: usize = 30;
 const VISIBLE_POLL: Duration = Duration::from_secs(60);
 const HIDDEN_POLL: Duration = Duration::from_secs(5 * 60);
+/// A move waits this long before it goes to Outlook, as long as its notice offers Undo.
+const UNDO_HOLD: Duration = Duration::from_secs(6);
+/// Read and flag changes wait this long, so quick toggles send once.
+const REPLAY_DELAY: Duration = Duration::from_millis(1500);
 /// Prepared bodies kept, most recent first.
 const BODY_CACHE: usize = 40;
-/// Bulk demo mail, to measure the list at scale: `RUSTY_TEAMS_MAIL_DEMO_BULK=10000`.
-const DEMO_BULK_VARIABLE: &str = "RUSTY_TEAMS_MAIL_DEMO_BULK";
 
 type Api = Limited<Graph>;
 
@@ -86,6 +91,10 @@ pub struct MailState {
     syncing: HashSet<String>,
     synced_this_session: HashSet<String>,
     poll: Option<Task<()>>,
+    replay: Option<Task<()>>,
+    replay_at: Option<Instant>,
+    replaying: bool,
+    replay_again: bool,
     _app_observer: Option<Subscription>,
 }
 
@@ -164,6 +173,10 @@ impl MailState {
             syncing: HashSet::new(),
             synced_this_session: HashSet::new(),
             poll: None,
+            replay: None,
+            replay_at: None,
+            replaying: false,
+            replay_again: false,
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -255,11 +268,7 @@ impl MailState {
                 _ => MailStore::open_in_memory()?,
             };
             if demo {
-                let bulk = std::env::var(DEMO_BULK_VARIABLE)
-                    .ok()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(0);
-                mail::demo::seed(&store, Utc::now(), bulk)?;
+                mail::demo::seed(&store, Utc::now(), mail::demo::bulk())?;
             }
             let folders = store.folders()?;
             mail::Result::Ok((Arc::new(store), folders))
@@ -319,6 +328,10 @@ impl MailState {
     pub fn poll_now(&mut self, cx: &mut Context<Self>) {
         if self.store.is_none() || self.api.is_none() {
             return;
+        }
+        // Changes made offline go out first; one still inside its undo time waits for it.
+        if self.replay.is_none() {
+            self.replay_now(cx);
         }
         self.sync(None, cx);
         if self.visible
@@ -468,6 +481,9 @@ impl MailState {
 
     fn set_folders(&mut self, folders: Vec<FolderRow>, cx: &mut Context<Self>) {
         self.folders = folders;
+        if let Some(app) = self.app.upgrade() {
+            state::mail_slot::set_mail_unread(app.entity_id(), self.inbox_unread(), cx);
+        }
         let current = self
             .folder
             .as_ref()
@@ -634,6 +650,242 @@ impl MailState {
         .detach();
     }
 
+    // ---- triage ----
+
+    /// Changes are allowed: not in read-only mode, and the cache is open.
+    pub fn can_triage(&self) -> bool {
+        !self.mode.read_only && self.store.is_some()
+    }
+
+    /// Where Archive and Delete move to, when the mailbox has those folders and the open
+    /// folder is not already that one. Nothing here deletes for good.
+    pub fn move_target(&self, action: RowAction) -> Option<String> {
+        let well_known = match action {
+            RowAction::Archive => WellKnownFolder::Archive,
+            RowAction::Delete => WellKnownFolder::Deleted,
+            RowAction::MoveTo(ref folder) => {
+                return (self.folder.as_ref() != Some(folder)).then(|| folder.clone());
+            }
+            _ => return None,
+        };
+        self.well_known_id(well_known)
+            .filter(|target| self.folder.as_ref() != Some(target))
+    }
+
+    /// Applies `action` to every message of conversation `key` in the open folder.
+    pub fn act(&mut self, key: &str, action: RowAction, cx: &mut Context<Self>) {
+        if !self.can_triage() {
+            return;
+        }
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let (triage, notice) = match &action {
+            RowAction::Read(read) => (Triage::Read(*read), None),
+            RowAction::Flag(flag) => (Triage::Flag(*flag), None),
+            RowAction::Archive | RowAction::Delete | RowAction::MoveTo(_) => {
+                let Some(target) = self.move_target(action.clone()) else {
+                    return;
+                };
+                let name = self
+                    .folders
+                    .iter()
+                    .find(|folder| folder.id == target)
+                    .map_or_else(String::new, |folder| folder.name.clone());
+                let text = match action {
+                    RowAction::Delete => tr("mail.deleted"),
+                    _ => tr_args(
+                        "mail.moved_to",
+                        &HashMap::from([("folder".to_owned(), name)]),
+                    ),
+                };
+                (Triage::Move(target), Some(text))
+            }
+        };
+        if matches!(triage, Triage::Move(_)) && self.selected.as_deref() == Some(key) {
+            // Like Outlook, the next conversation opens in its place.
+            let index = self.rows.iter().position(|row| row.key == key);
+            let next = index.and_then(|index| {
+                self.rows.get(index + 1).or_else(|| {
+                    index
+                        .checked_sub(1)
+                        .and_then(|before| self.rows.get(before))
+                })
+            });
+            match next.map(|row| row.key.clone()) {
+                Some(next) => self.select(next, cx),
+                None => self.clear_selection(cx),
+            }
+        }
+        if matches!(triage, Triage::Move(_)) {
+            // Gone from this list at once.
+            self.rows.retain(|row| row.key != key);
+            cx.notify();
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let key = key.to_owned();
+        let finding = cx.background_spawn(async move { store.conversation_ids(&folder, &key) });
+        cx.spawn(async move |this, cx| {
+            let Ok(ids) = finding.await else {
+                return;
+            };
+            this.update(cx, |this, cx| this.triage_ids(ids, triage, notice, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn triage_ids(
+        &mut self,
+        ids: Vec<String>,
+        triage: Triage,
+        notice: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let is_move = matches!(triage, Triage::Move(_));
+        let applying = cx.background_spawn(async move { store.triage(&ids, &triage, Utc::now()) });
+        cx.spawn(async move |this, cx| {
+            let applied = applying.await;
+            this.update(cx, |this, cx| {
+                match applied {
+                    Ok(undo) => {
+                        this.after_change(cx);
+                        if let Some(text) = notice.filter(|_| !undo.is_empty()) {
+                            this.raise_notice(text, Some(undo), cx);
+                        }
+                        // A move waits out its undo time, so Undo then sends nothing.
+                        this.schedule_replay(if is_move { UNDO_HOLD } else { REPLAY_DELAY }, cx);
+                    }
+                    Err(error) => {
+                        log::warn!("mail: a change did not apply: {}", error_kind(&error));
+                        this.raise_notice(tr("mail.action_failed"), None, cx);
+                        this.after_change(cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Puts messages back as they were, from Undo on the notice.
+    pub fn undo(&mut self, undo: Undo, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let undoing = cx.background_spawn(async move { store.undo(&undo, Utc::now()) });
+        cx.spawn(async move |this, cx| {
+            let undone = undoing.await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = undone {
+                    log::warn!("mail: undo did not apply: {}", error_kind(&error));
+                }
+                this.after_change(cx);
+                this.schedule_replay(REPLAY_DELAY, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The list, the folder counts and the open conversation read the cache again.
+    fn after_change(&mut self, cx: &mut Context<Self>) {
+        self.reload_list(cx);
+        self.reload_folders(cx);
+        self.refresh_thread(cx);
+    }
+
+    fn raise_notice(&self, text: String, undo: Option<Undo>, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let mail = cx.entity().downgrade();
+        let action = undo.map(|undo| {
+            NoticeAction::new(&tr("state.label.undo"), move |_, cx| {
+                let (mail, undo) = (mail.clone(), undo.clone());
+                // AppState is in its update here; Mail updates after it.
+                cx.defer(move |cx| {
+                    if let Some(mail) = mail.upgrade() {
+                        mail.update(cx, |mail, cx| mail.undo(undo, cx));
+                    }
+                });
+            })
+        });
+        app.update(cx, |state, cx| state.raise_notice(text, action, cx));
+    }
+
+    fn schedule_replay(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if self.api.is_none() {
+            return;
+        }
+        let at = Instant::now() + delay;
+        if self.replay.is_some() && self.replay_at.is_some_and(|planned| planned >= at) {
+            return;
+        }
+        self.replay_at = Some(at);
+        self.replay = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| this.replay_now(cx)).ok();
+        }));
+    }
+
+    /// Sends queued changes to Outlook, in order.
+    fn replay_now(&mut self, cx: &mut Context<Self>) {
+        self.replay = None;
+        self.replay_at = None;
+        let (Some(store), Some(api)) = (self.store.clone(), self.api.clone()) else {
+            return;
+        };
+        if self.replaying {
+            self.replay_again = true;
+            return;
+        }
+        self.replaying = true;
+        let replaying = app_base::runtime::spawn(async move {
+            if store.pending_count()? == 0 {
+                return Ok(mail::Replay::default());
+            }
+            mail::replay_actions(&*api, &store).await
+        });
+        cx.spawn(async move |this, cx| {
+            let replayed = replaying.await;
+            this.update(cx, |this, cx| {
+                this.replaying = false;
+                match replayed {
+                    Ok(Ok(replay)) => {
+                        if replay.sent > 0 || !replay.rejected.is_empty() {
+                            log::info!(
+                                "mail: sent {} changes, {} refused",
+                                replay.sent,
+                                replay.rejected.len()
+                            );
+                        }
+                        if !replay.rejected.is_empty() {
+                            this.raise_notice(tr("mail.action_failed"), None, cx);
+                            this.after_change(cx);
+                        }
+                        if let Some(error) = replay.stopped {
+                            this.sync_failed(&mail::Error::Api(error));
+                            cx.notify();
+                        }
+                    }
+                    Ok(Err(error)) => this.sync_failed(&error),
+                    Err(_) => {}
+                }
+                if std::mem::take(&mut this.replay_again) {
+                    this.schedule_replay(REPLAY_DELAY, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     // ---- the reading pane ----
 
     /// Opens a conversation of the list in the reading pane.
@@ -699,6 +951,17 @@ impl MailState {
                 if thread.is_empty() {
                     // Gone from the cache (moved or deleted elsewhere): keep what shows.
                     return;
+                }
+                if this.expanded.is_empty() && this.can_triage() {
+                    // Like Outlook, opening a conversation reads it.
+                    let unread: Vec<String> = thread
+                        .iter()
+                        .filter(|message| !message.is_read)
+                        .map(|message| message.id.clone())
+                        .collect();
+                    if !unread.is_empty() {
+                        this.triage_ids(unread, Triage::Read(true), None, cx);
+                    }
                 }
                 if this.expanded.is_empty() {
                     // Like Outlook: the newest message and every unread one open.
@@ -846,6 +1109,17 @@ impl MailState {
     pub fn app(&self) -> Option<Entity<AppState>> {
         self.app.upgrade()
     }
+}
+
+/// An action on a row of the list or the open conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowAction {
+    Read(bool),
+    Flag(bool),
+    Archive,
+    /// To Deleted Items.
+    Delete,
+    MoveTo(String),
 }
 
 enum Signal {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use app_base::format::{self, Zone};
-use app_mail_state::{BodyPart, MailState, PreparedBody};
+use app_mail_state::{BodyPart, MailState, PreparedBody, RowAction};
 use app_ui_kit::render::hooks::open_link;
 use app_ui_kit::render::render_blocks;
 use app_ui_kit::widgets::icon;
@@ -12,6 +12,7 @@ use chrono::Datelike as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -454,4 +455,114 @@ mod reading_tests {
         assert_eq!(strip_prefixes("Re:"), "(No subject)");
         assert_eq!(strip_prefixes("Rerun the build"), "Rerun the build");
     }
+}
+
+/// Actions on the open conversation, as Outlook's reading pane offers them. None in read-only
+/// mode, and no button for a move that has nowhere to go.
+pub(crate) fn thread_toolbar(mail: &Entity<MailState>, cx: &App) -> Option<Div> {
+    let state = mail.read(cx);
+    if !state.can_triage() {
+        return None;
+    }
+    let key = state.selected()?.to_owned();
+    let row = state.rows().iter().find(|row| row.key == key);
+    let unread = row.map_or_else(
+        || state.thread().iter().any(|message| !message.is_read),
+        |row| row.unread > 0,
+    );
+    let flagged = row.map_or_else(
+        || state.thread().iter().any(|message| message.flagged),
+        |row| row.flagged,
+    );
+    let action = |action: RowAction| {
+        let (mail, key) = (mail.clone(), key.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            mail.update(cx, |mail, cx| mail.act(&key, action.clone(), cx))
+        }
+    };
+    let current = state.folder().map(|folder| folder.id.clone());
+    let targets: Vec<(String, String, u32)> = state
+        .folders()
+        .iter()
+        .filter(|folder| current.as_ref() != Some(&folder.id))
+        .map(|folder| (folder.id.clone(), folder.name.clone(), folder.depth))
+        .collect();
+    let move_menu = {
+        let (mail, key) = (mail.clone(), key.clone());
+        Button::new("mail-move")
+            .small()
+            .ghost()
+            .icon(IconName::FolderInput)
+            .label(tr("mail.move"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for (id, name, depth) in &targets {
+                    let (mail, key, id) = (mail.clone(), key.clone(), id.clone());
+                    let label = format!("{}{name}", "    ".repeat(*depth as usize));
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        mail.update(cx, |mail, cx| {
+                            mail.act(&key, RowAction::MoveTo(id.clone()), cx)
+                        })
+                    }));
+                }
+                menu
+            })
+    };
+    let archive = state.move_target(RowAction::Archive).is_some();
+    let delete = state.move_target(RowAction::Delete).is_some();
+    Some(
+        h_flex()
+            .debug_selector(|| "mail/reading/toolbar".into())
+            .flex_none()
+            .flex_wrap()
+            .gap(px(2.))
+            .px(px(12.))
+            .pt(px(8.))
+            .child(
+                Button::new("mail-read-toggle")
+                    .small()
+                    .ghost()
+                    .icon(if unread {
+                        IconName::MailOpen
+                    } else {
+                        IconName::Mail
+                    })
+                    .label(tr(if unread {
+                        "mail.mark_read"
+                    } else {
+                        "mail.mark_unread"
+                    }))
+                    .on_click(action(RowAction::Read(unread))),
+            )
+            .child(
+                Button::new("mail-flag-toggle")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Flag)
+                    .label(tr(if flagged { "mail.unflag" } else { "mail.flag" }))
+                    .on_click(action(RowAction::Flag(!flagged))),
+            )
+            .when(archive, |bar| {
+                bar.child(
+                    Button::new("mail-archive")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Archive)
+                        .label(tr("mail.archive"))
+                        .on_click(action(RowAction::Archive)),
+                )
+            })
+            .when(delete, |bar| {
+                bar.child(
+                    Button::new("mail-delete")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Trash)
+                        .label(tr("mail.delete"))
+                        .on_click(action(RowAction::Delete)),
+                )
+            })
+            .child(move_menu),
+    )
 }

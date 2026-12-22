@@ -12,16 +12,32 @@ use graph::WellKnownFolder;
 use mail::MAIL_DATABASE_FILE;
 
 use super::{
-    LIST_PAGE, ListEnd, MailState, MailStatus, body, existing_mail, mail, mail_database_path,
+    LIST_PAGE, ListEnd, MailState, MailStatus, RowAction, body, existing_mail, mail,
+    mail_database_path,
 };
 
 fn demo_app(cx: &mut TestAppContext) -> Entity<AppState> {
+    app_with(cx, false)
+}
+
+fn app_with(cx: &mut TestAppContext, read_only: bool) -> Entity<AppState> {
     let store = Arc::new(Store::open_in_memory().unwrap());
     let mode = Mode {
         demo: true,
+        read_only,
         ..Mode::default()
     };
     cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+}
+
+fn row_unread(mail: &Entity<MailState>, key: &str, cx: &mut TestAppContext) -> Option<u32> {
+    cx.update(|cx| {
+        mail.read(cx)
+            .rows()
+            .iter()
+            .find(|row| row.key == key)
+            .map(|row| row.unread)
+    })
 }
 
 fn opened(cx: &mut TestAppContext) -> (Entity<AppState>, Entity<MailState>) {
@@ -184,4 +200,108 @@ fn each_account_has_its_own_mail_database() {
         first,
         Path::new("/data/accounts/a").join(MAIL_DATABASE_FILE)
     );
+}
+
+#[gpui_kit::test]
+fn opening_a_conversation_reads_it_and_the_badge_follows(cx: &mut TestAppContext) {
+    let (app, mail) = opened(cx);
+    let before = cx.update(|cx| mail.read(cx).inbox_unread());
+    cx.update(|cx| {
+        assert_eq!(state::mail_slot::mail_unread(app.entity_id(), cx), before);
+    });
+    assert_eq!(row_unread(&mail, "demo-conv-budget", cx), Some(1));
+    mail.update(cx, |mail, cx| mail.select("demo-conv-budget".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(row_unread(&mail, "demo-conv-budget", cx), Some(0));
+    cx.update(|cx| {
+        assert_eq!(mail.read(cx).inbox_unread(), before - 1);
+        assert_eq!(
+            state::mail_slot::mail_unread(app.entity_id(), cx),
+            before - 1,
+            "the rail badge"
+        );
+    });
+    mail.update(cx, |mail, cx| {
+        mail.act("demo-conv-budget", RowAction::Read(false), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(row_unread(&mail, "demo-conv-budget", cx), Some(1));
+}
+
+#[gpui_kit::test]
+fn archive_opens_the_next_conversation_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    let (app, mail) = opened(cx);
+    let keys: Vec<String> = cx.update(|cx| {
+        mail.read(cx)
+            .rows()
+            .iter()
+            .map(|row| row.key.clone())
+            .collect()
+    });
+    let (first, second) = (keys[0].clone(), keys[1].clone());
+    mail.update(cx, |mail, cx| mail.select(first.clone(), cx));
+    cx.run_until_parked();
+    mail.update(cx, |mail, cx| mail.act(&first, RowAction::Archive, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let state = mail.read(cx);
+        assert!(state.rows().iter().all(|row| row.key != first));
+        assert_eq!(
+            state.selected(),
+            Some(second.as_str()),
+            "the next one opens"
+        );
+        let notice = app.read(cx).notice.as_ref().expect("a notice with Undo");
+        assert!(notice.action.is_some());
+    });
+    app.update(cx, |app, cx| app.run_notice_action(cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(mail.read(cx).rows()[0].key, first, "back in the Inbox");
+    });
+}
+
+#[gpui_kit::test]
+fn delete_moves_to_deleted_items_and_never_deletes_for_good(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    mail.update(cx, |mail, cx| {
+        mail.act("demo-conv-budget", RowAction::Delete, cx)
+    });
+    cx.run_until_parked();
+    let deleted = cx.update(|cx| {
+        mail.read(cx)
+            .move_target(RowAction::Delete)
+            .expect("Deleted Items")
+    });
+    mail.update(cx, |mail, cx| mail.open_folder(deleted, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let state = mail.read(cx);
+        assert!(state.rows().iter().any(|row| row.key == "demo-conv-budget"));
+        assert_eq!(
+            state.move_target(RowAction::Delete),
+            None,
+            "no Delete in Deleted Items: that would delete for good"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn read_only_mode_changes_no_mail(cx: &mut TestAppContext) {
+    let app = app_with(cx, true);
+    let mail = cx.update(|cx| mail(&app, cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| mail.read(cx).can_triage()));
+    mail.update(cx, |mail, cx| mail.select("demo-conv-budget".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(
+        row_unread(&mail, "demo-conv-budget", cx),
+        Some(1),
+        "opening reads nothing"
+    );
+    mail.update(cx, |mail, cx| {
+        mail.act("demo-conv-budget", RowAction::Archive, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(row_unread(&mail, "demo-conv-budget", cx), Some(1));
 }

@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use app_mail_state::{LIST_PREFETCH, ListEnd, MailState, MailStatus, mail};
+use app_mail_state::{LIST_PREFETCH, ListEnd, MailState, MailStatus, RowAction, mail};
 use app_ui_kit::layout::{ISLAND_GAP, rail_space};
 use app_ui_kit::widgets::icon;
 use gpui_kit::assets::IconName;
@@ -18,7 +18,7 @@ use gpui_kit::*;
 use super::mail_folders::folder_pane;
 use super::mail_list::{LIST_WIDTH, loading_row, row_element};
 use super::mail_reading::{
-    MessageCard, empty_reading_pane, message_card, notice_bar, thread_header,
+    MessageCard, empty_reading_pane, message_card, notice_bar, thread_header, thread_toolbar,
 };
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -296,6 +296,7 @@ impl MailView {
                 )
             })
             .collect();
+        let toolbar = thread_toolbar(mail_entity, cx);
         pane.when(layout == MailLayout::Narrow, |pane| {
             pane.child(
                 h_flex().px(px(8.)).pt(px(8.)).child(
@@ -311,6 +312,7 @@ impl MailView {
                 ),
             )
         })
+        .children(toolbar)
         .child(
             v_flex()
                 .id("mail-reading-scroll")
@@ -336,6 +338,23 @@ impl MailView {
         let forward = match event.keystroke.key.as_str() {
             "down" => true,
             "up" => false,
+            // Opens the conversation under the cursor; with none yet, the first one.
+            "enter" if mail.read(cx).selected().is_none() => true,
+            "escape" => {
+                if mail.read(cx).selected().is_some() {
+                    mail.update(cx, |mail, cx| mail.clear_selection(cx));
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            "delete" => {
+                let key = mail.read(cx).selected().map(str::to_owned);
+                if let Some(key) = key {
+                    mail.update(cx, |mail, cx| mail.act(&key, RowAction::Delete, cx));
+                    cx.stop_propagation();
+                }
+                return;
+            }
             _ => return,
         };
         if let Some(index) = mail.update(cx, |mail, cx| mail.select_adjacent(forward, cx)) {

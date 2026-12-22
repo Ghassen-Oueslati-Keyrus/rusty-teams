@@ -18,9 +18,9 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/app/src/views/shell.rs` | A `MailSlot` field; Mail covers the conversation and the chat list like Calendar; the page in the main island; focus on open; a chat opened from elsewhere leaves Mail; a test accessor for the sidebar. |
 | `crates/app/src/crate_layers.rs` | `app-mail` (may use `app-mail-state`) and `app-mail-state`. |
 | `crates/app-sidebar/src/views/sidebar.rs` | `SidebarTab::Mail`: title, saved-view key `mail`, availability, and the arms of each match. |
-| `crates/app-sidebar/src/views/rail.rs` | `with_mail` puts the Mail item under Calendar; its test. `rail_items` keeps its signature. |
+| `crates/app-sidebar/src/views/rail.rs` | `with_mail` puts the Mail item under Calendar, with the Inbox unread badge; the rail observes the `MailUnread` global; its test. `rail_items` keeps its signature. |
 | `crates/app-state/src/app_state.rs` | The `mail` slot of `AppState`, like `calendar`. |
-| `crates/app-state/src/lib.rs` | `mod mail_slot`. |
+| `crates/app-state/src/lib.rs` | `pub mod mail_slot`. |
 | `crates/app-base/src/capabilities.rs` | `Capabilities::mail()`: work accounts only; a line in each of its two tests. |
 | `crates/app-base/locales/*.yml` | A `mail:` section at the end of every language file. |
 | `Cargo.toml` | `opt-level = 1` for `app-mail` and `app-mail-state` in release. |
@@ -38,10 +38,32 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/mail/src/demo.rs` | Invented mailbox for `--demo`: folders, threads, a newsletter, an empty folder; `RUSTY_TEAMS_MAIL_DEMO_BULK=10000` adds bulk Inbox mail for scale tests. |
 | `crates/app-mail-state/` | The Mail entity above `AppState`, made on first open: opens the database off the UI thread, polls (60 s shown, 5 min hidden, at once on open and back online), keyset paging, threads, an LRU of 40 prepared bodies. `body.rs` sanitizes and lays out bodies off the UI thread and blocks web pictures. |
 | `crates/app-mail/` | The Mail page: folder pane, `uniform_list` message list, reading pane. Folds to two columns below 980 px and one below 640 px. |
-| `crates/app-state/src/mail_slot.rs` | `AppState::mail_available()`: home org of a work account. |
-| `crates/app/src/mail_shell.rs` | Makes the Mail page the first time the tab shows. |
+| `crates/app-state/src/mail_slot.rs` | `AppState::mail_available()`: home org of a work account. The `MailUnread` global: the Inbox count per org for the rail badge, so a change redraws the rail only. |
+| `crates/app/src/mail_shell.rs` | Makes the Mail page the first time the tab shows. Reads the badge count from the last run's `mail.sqlite3` at startup, read-only and off the UI thread; no file, no badge. |
+| `crates/mail/src/actions.rs` | Triage: read, flag and move (Archive, Delete to Deleted Items, any folder). Applied to the cache at once, queued in `pending_actions`, sent in order. |
 | `crates/app/src/mail_wiring_tests.rs` | Fails if Mail is unwired from the rail or the shell, or its parts overlap at some width. |
 | `scripts/fork-mail-bench.py` | Startup, memory, CPU and scroll bench of `--demo` on Xvfb. |
+
+## Triage
+
+- A change applies to the cache, the folder counts and the conversations at once, and waits in
+  `pending_actions`, one row per message and kind. Changing it back before it is sent removes
+  the row, so a quick toggle sends nothing.
+- Read and flag go out after 1.5 s; a move waits 6 s, as long as its notice offers Undo, so an
+  undone move sends nothing. Each poll and each return online sends what is left, oldest first.
+- Offline, throttled or signed out: the replay stops and keeps the rest. Outlook refuses a change
+  (any other 4xx or 5xx): the cache rolls back and the app's notice says so. A message Outlook no
+  longer has (404): its changes are dropped.
+- A sync page never undoes a change still queued (`overlay_pending`), and the end-of-round sweep
+  keeps messages with queued changes.
+- A move whose outcome is unknown is sent again: with immutable ids a second move to the same
+  folder changes nothing. This is triage only; sending mail is not in this version.
+- Undo is the app's notice (6 s), as in chats. Delete moves to Deleted Items and is not offered
+  there: nothing deletes for good.
+- Opening a conversation marks its unread messages read, as Outlook does. Read-only mode changes
+  nothing and shows no action buttons.
+- Keys on the page: up and down move and open, Enter opens the first conversation, Esc closes the
+  reading pane, Delete moves the open conversation to Deleted Items.
 
 ## Syncing with upstream
 
