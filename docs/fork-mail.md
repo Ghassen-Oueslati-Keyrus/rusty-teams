@@ -33,6 +33,11 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 
 ## Findings
 
+- **Phase 0 access check, 22 Dec 2026, on the owner's work account** (`teams-probe mail-access`):
+  `Mail.ReadWrite` granted (HTTP 200), `Mail.Send` not granted (the token Microsoft gives the
+  Teams web client does not carry it). Mail is therefore read and triage only: no send,
+  reply, reply all, forward or compose controls.
+
 - **Trouter carries no mail event** (code reading at `015d88b`, not a live capture). The socket
   registers as `TeamsCDLWebWorker` (chat) and `SkypeSpacesWeb` (calls)
   (`registration_body` in `crates/chatsvc/src/realtime/native.rs`). `notification_payload`

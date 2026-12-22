@@ -107,7 +107,10 @@ fn classify(error: &session::Error) -> (Access, Option<u16>, Option<&'static str
             };
             (access, Some(*status), code)
         }
-        session::Error::NoFreshToken { detail, .. } if detail.contains("is not granted") => {
+        // The page script reports a scope missing from the token as LoginRequired.
+        session::Error::NoFreshToken { detail, .. } | session::Error::LoginRequired(detail)
+            if detail.contains("is not granted") =>
+        {
             (Access::NotGranted, None, Some("scope missing from token"))
         }
         session::Error::NoFreshToken { .. } => {
@@ -153,5 +156,11 @@ mod tests {
             detail: ": the app is not granted Mail.Send".into(),
         };
         assert_eq!(classify(&error).0, Access::NotGranted);
+        let from_page = session::Error::LoginRequired(
+            "Teams app is not granted https://graph.microsoft.com/Mail.Send".into(),
+        );
+        assert_eq!(classify(&from_page).0, Access::NotGranted);
+        let signed_out = session::Error::LoginRequired("sign in in the browser window".into());
+        assert_eq!(classify(&signed_out).0, Access::Unknown("sign-in required"));
     }
 }
