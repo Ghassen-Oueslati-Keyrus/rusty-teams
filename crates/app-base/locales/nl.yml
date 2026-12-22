@@ -884,6 +884,10 @@ mail:
   move: "Verplaatsen naar"
   send_unknown: "Outlook heeft niet bevestigd dat deze e-mail is verzonden. Kijk in Verzonden items voordat je hem opnieuw verstuurt."
   send_failed: "De e-mail is niet verzonden. Hij staat nog bij je concepten."
+  files_loading: "Bijlagen laden…"
+  files_failed: "Bijlagen konden niet worden geladen."
+  file_saved: "Opgeslagen. Klik om in de map te tonen."
+  save_failed: "Het bestand kon niet worden opgeslagen."
   compose:
     attach: "Bestanden bijvoegen"
     bcc: "Bcc"

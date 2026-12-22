@@ -2835,6 +2835,10 @@ mail:
   move: "Presunúť do"
   send_unknown: "Outlook nepotvrdil odoslanie tejto správy. Pred opätovným odoslaním skontrolujte Odoslané položky."
   send_failed: "Správa nebola odoslaná. Je stále medzi konceptmi."
+  files_loading: "Načítavajú sa prílohy…"
+  files_failed: "Prílohy sa nepodarilo načítať."
+  file_saved: "Uložené. Kliknutím zobrazíte v priečinku."
+  save_failed: "Súbor sa nepodarilo uložiť."
   compose:
     attach: "Priložiť súbory"
     bcc: "Skrytá kópia"

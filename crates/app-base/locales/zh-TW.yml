@@ -2835,6 +2835,10 @@ mail:
   move: "移至"
   send_unknown: "Outlook 未確認此郵件已傳送。再次傳送前，請檢查「寄件備份」。"
   send_failed: "郵件未傳送，仍在草稿中。"
+  files_loading: "正在載入附件…"
+  files_failed: "無法載入附件。"
+  file_saved: "已儲存。按一下即可在資料夾中顯示。"
+  save_failed: "無法儲存檔案。"
   compose:
     attach: "附加檔案"
     bcc: "密件副本"

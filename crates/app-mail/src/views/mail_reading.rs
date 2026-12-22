@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use app_base::format::{self, Zone};
-use app_mail_state::{BodyPart, MailState, PreparedBody, RowAction};
+use app_mail_state::{BodyPart, ImageKind, MailState, PreparedBody, RowAction};
 use app_ui_kit::render::hooks::open_link;
 use app_ui_kit::render::render_blocks;
 use app_ui_kit::widgets::icon;
@@ -19,6 +19,7 @@ use gpui_kit::*;
 use graph::MailAddress;
 use mail::MessageDetail;
 
+use super::mail_files::files_element;
 use super::mail_images::body_image;
 use super::mail_list::subject_or_placeholder;
 use crate::data::Directory;
@@ -365,6 +366,9 @@ fn body_element(card: &MessageCard<'_>, cx: &App) -> AnyElement {
                 image,
                 card.pictures_shown,
                 format!("{id_prefix}-image-{index}"),
+                (image.kind == ImageKind::Inline)
+                    .then(|| card.mail.read(cx).inline_picture(&message.id, &image.url))
+                    .flatten(),
             ),
         });
     column = column.child(
@@ -377,6 +381,9 @@ fn body_element(card: &MessageCard<'_>, cx: &App) -> AnyElement {
             .text_color(theme::text())
             .children(parts),
     );
+    if let Some(files) = files_element(card.mail, message, cx) {
+        column = column.child(files);
+    }
     if let Some(link) = message.web_link.clone().filter(|_| !body.simplified) {
         column = column.child(
             div().pt(px(4.)).child(

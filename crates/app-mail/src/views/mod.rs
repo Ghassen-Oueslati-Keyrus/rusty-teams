@@ -1,4 +1,5 @@
 mod mail_compose;
+mod mail_files;
 mod mail_folders;
 mod mail_images;
 mod mail_list;

@@ -2835,6 +2835,10 @@ mail:
   move: "Déplacer vers"
   send_unknown: "Outlook n’a pas confirmé l’envoi de ce message. Vérifiez Éléments envoyés avant de le renvoyer."
   send_failed: "Le message n’a pas été envoyé. Il est toujours dans vos brouillons."
+  files_loading: "Chargement des pièces jointes…"
+  files_failed: "Impossible de charger les pièces jointes."
+  file_saved: "Enregistré. Cliquez pour l’afficher dans le dossier."
+  save_failed: "Impossible d’enregistrer le fichier."
   compose:
     attach: "Joindre des fichiers"
     bcc: "Cci"

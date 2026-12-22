@@ -19,6 +19,7 @@ pub const MAIL_DATABASE_FILE: &str = "mail.sqlite3";
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_drafts.sql"),
+    include_str!("migrations/0003_files.sql"),
 ];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const SNIPPET_TOKENS: i64 = 12;
@@ -1009,6 +1010,9 @@ pub(crate) fn remove_message(
         .execute([rowid])?;
     transaction
         .prepare_cached("DELETE FROM bodies WHERE message_id = ?1")?
+        .execute([message_id])?;
+    transaction
+        .prepare_cached("DELETE FROM message_files WHERE message_id = ?1")?
         .execute([message_id])?;
     touched.insert((folder_id, conv_key));
     Ok(())

@@ -912,6 +912,10 @@ mail:
   move: "Mover para"
   send_unknown: "O Outlook não confirmou o envio deste email. Verifique Itens Enviados antes de enviá-lo novamente."
   send_failed: "O email não foi enviado. Ele continua nos seus rascunhos."
+  files_loading: "Carregando anexos…"
+  files_failed: "Não foi possível carregar os anexos."
+  file_saved: "Salvo. Clique para mostrar na pasta."
+  save_failed: "Não foi possível salvar o arquivo."
   compose:
     attach: "Anexar arquivos"
     bcc: "Cco"

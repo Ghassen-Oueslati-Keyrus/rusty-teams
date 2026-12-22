@@ -2835,6 +2835,10 @@ mail:
   move: "Sposta in"
   send_unknown: "Outlook non ha confermato l’invio di questo messaggio. Controlla Posta inviata prima di inviarlo di nuovo."
   send_failed: "Il messaggio non è stato inviato. È ancora tra le bozze."
+  files_loading: "Caricamento degli allegati…"
+  files_failed: "Impossibile caricare gli allegati."
+  file_saved: "Salvato. Fai clic per mostrarlo nella cartella."
+  save_failed: "Impossibile salvare il file."
   compose:
     attach: "Allega file"
     bcc: "Ccn"

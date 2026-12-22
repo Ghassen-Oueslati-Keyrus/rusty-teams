@@ -2835,6 +2835,10 @@ mail:
   move: "Przenieś do"
   send_unknown: "Outlook nie potwierdził wysłania tej wiadomości. Sprawdź Elementy wysłane, zanim wyślesz ją ponownie."
   send_failed: "Wiadomość nie została wysłana. Nadal jest w wersjach roboczych."
+  files_loading: "Ładowanie załączników…"
+  files_failed: "Nie udało się załadować załączników."
+  file_saved: "Zapisano. Kliknij, aby pokazać w folderze."
+  save_failed: "Nie udało się zapisać pliku."
   compose:
     attach: "Dołącz pliki"
     bcc: "UDW"

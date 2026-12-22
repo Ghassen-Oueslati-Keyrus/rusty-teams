@@ -46,6 +46,9 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/mail/src/outbox.rs` | Saves a draft to Outlook (create, then PATCH what changed, then files), sends it once, discards it to Deleted Items. |
 | `crates/app-mail-state/src/compose.rs` | The open draft: autosave, the Outlook copy, undo send, people suggestions. |
 | `crates/app-mail/src/views/mail_compose.rs` | The editor: recipients, subject, formatting, spelling, files, the questions, Send where allowed. |
+| `crates/mail/src/files.rs`, `migrations/0003_files.sql` | The file list of each received message, kept so it shows offline; `cid:` lookup; file bytes (the demo makes its own, with an invented logo `demo_logo.png`). |
+| `crates/app-mail-state/src/files.rs` | Loads the list with the body, fetches `cid:` pictures (8 MB at most, no SVG, 32 kept), saves files through the app's downloads list. |
+| `crates/app-mail/src/views/mail_files.rs` | The files under a message: a click saves to Downloads (or asks where, as chats do); a saved one shows in its folder. |
 | `crates/app/src/mail_wiring_tests.rs` | Fails if Mail is unwired from the rail or the shell, or its parts overlap at some width. |
 | `scripts/fork-mail-bench.py` | Startup, memory, CPU and scroll bench of `--demo` on Xvfb. |
 

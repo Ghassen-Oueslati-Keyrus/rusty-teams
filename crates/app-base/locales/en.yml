@@ -2835,6 +2835,10 @@ mail:
   move: "Move to"
   send_unknown: "Outlook did not confirm that this mail was sent. Check Sent Items before you send it again."
   send_failed: "The mail was not sent. It is still in your drafts."
+  files_loading: "Loading attachments…"
+  files_failed: "Attachments could not load."
+  file_saved: "Saved. Click to show in folder."
+  save_failed: "Could not save the file."
   compose:
     attach: "Attach files"
     bcc: "Bcc"

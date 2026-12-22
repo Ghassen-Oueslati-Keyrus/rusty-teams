@@ -2690,6 +2690,10 @@ mail:
   move: "移動先"
   send_unknown: "このメールが送信されたことを Outlook で確認できませんでした。再送信する前に送信済みアイテムを確認してください。"
   send_failed: "メールは送信されませんでした。下書きに残っています。"
+  files_loading: "添付ファイルを読み込んでいます…"
+  files_failed: "添付ファイルを読み込めませんでした。"
+  file_saved: "保存しました。クリックするとフォルダーに表示します。"
+  save_failed: "ファイルを保存できませんでした。"
   compose:
     attach: "ファイルを添付"
     bcc: "BCC"

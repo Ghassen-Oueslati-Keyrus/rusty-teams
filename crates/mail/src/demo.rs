@@ -3,7 +3,8 @@
 
 use chrono::{DateTime, Duration, Utc};
 use graph::{
-    Importance, MailAddress, MailBody, MailChange, MailFolder, MailMessage, WellKnownFolder,
+    Importance, MailAddress, MailAttachment, MailBody, MailChange, MailFolder, MailMessage,
+    WellKnownFolder,
 };
 
 use crate::error::Result;
@@ -264,6 +265,7 @@ fn body_for(id: &str) -> MailBody {
     let html = match id {
         "d-rollout-1" => "<p>Hi all,</p><p>Here is the plan for <b>Friday</b>:</p><ol><li>Freeze the branch at noon</li><li>Tag the release at three</li><li>Publish the notes</li></ol><p>The checklist is attached. The dashboard is at <a href=\"https://status.example.com/release/42\">status.example.com</a>.</p><p>Thanks,<br>Mara</p>".to_owned(),
         "d-digest" => "<table width=\"600\"><tr><td><h1>This week in product design</h1><img src=\"https://news.example.org/banner.png\" alt=\"Banner\" width=\"600\" height=\"200\"><p>Five essays on <i>calm interfaces</i>, a field guide to empty states, and more.</p><ul><li><a href=\"https://news.example.org/calm\">Calm interfaces</a></li><li><a href=\"https://news.example.org/empty\">Empty states</a></li></ul><p style=\"color:#888\">You get this because you subscribed. <a href=\"https://news.example.org/unsubscribe\">Unsubscribe</a></p></td></tr></table>".to_owned(),
+        "d-travel" => "<p><img src=\"cid:northwind-logo@example\" alt=\"Northwind Travel\" width=\"168\" height=\"48\"></p><p>Dear Dana,</p><p>Your booking <b>NW-48213</b> is confirmed: flight on 14 January, hotel for three nights. Your tickets are attached.</p><p>Northwind Travel</p>".to_owned(),
         "d-budget" => "<p>Hi Dana,</p><p>Attached are the numbers for the first quarter. Please check the <b>travel</b> line, it is 12 % over plan.</p><blockquote>Last quarter we agreed to keep travel flat.</blockquote><p>Priya</p>".to_owned(),
         _ => {
             let seed = SEEDS.iter().find(|seed| seed.id == id);
@@ -273,6 +275,49 @@ fn body_for(id: &str) -> MailBody {
     MailBody {
         html: true,
         content: html,
+    }
+}
+
+/// Invented files of the demo messages that have some.
+fn files_for(id: &str) -> Vec<MailAttachment> {
+    let file = |name: &str, content_type: &str, size: usize| MailAttachment {
+        id: format!("{id}/{name}"),
+        name: name.to_owned(),
+        content_type: content_type.to_owned(),
+        size: size as u64,
+        is_inline: false,
+        content_id: None,
+    };
+    match id {
+        "d-rollout-1" => vec![file("Release checklist.txt", "text/plain", CHECKLIST.len())],
+        "d-budget" => vec![file("Q1 budget.csv", "text/csv", BUDGET.len())],
+        "d-travel" => vec![
+            MailAttachment {
+                is_inline: true,
+                content_id: Some("<northwind-logo@example>".into()),
+                ..file("logo.png", "image/png", LOGO.len())
+            },
+            file("Tickets NW-48213.txt", "text/plain", TICKETS.len()),
+        ],
+        _ => vec![file("Notes.txt", "text/plain", NOTES.len())],
+    }
+}
+
+const CHECKLIST: &str =
+    "Release 42\n- Freeze the branch at noon\n- Tag the release at three\n- Publish the notes\n";
+const BUDGET: &str = "line,plan,actual\ntravel,10000,11200\nsoftware,24000,23100\n";
+const TICKETS: &str = "Booking NW-48213\nFlight: 14 January\nHotel: three nights\n";
+const NOTES: &str = "Notes from an invented demo mailbox.\n";
+const LOGO: &[u8] = include_bytes!("demo_logo.png");
+
+/// The bytes of a demo file, by its id.
+pub fn file_bytes(file_id: &str) -> Vec<u8> {
+    match file_id.rsplit_once('/').map(|(_, name)| name) {
+        Some("Release checklist.txt") => CHECKLIST.as_bytes().to_vec(),
+        Some("Q1 budget.csv") => BUDGET.as_bytes().to_vec(),
+        Some("logo.png") => LOGO.to_vec(),
+        Some("Tickets NW-48213.txt") => TICKETS.as_bytes().to_vec(),
+        _ => NOTES.as_bytes().to_vec(),
     }
 }
 
@@ -367,6 +412,9 @@ pub fn seed(store: &MailStore, now: DateTime<Utc>, bulk: usize) -> Result<()> {
     }
     for seed in SEEDS {
         store.set_body(seed.id, &body_for(seed.id), now)?;
+        if seed.attachments {
+            store.set_message_files(seed.id, &files_for(seed.id), now)?;
+        }
     }
     let bulk_messages: Vec<MailChange> = (0..bulk)
         .map(|index| {

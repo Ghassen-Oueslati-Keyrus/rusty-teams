@@ -577,6 +577,7 @@ dependencies = [
  "mail",
  "store",
  "teams-core",
+ "tempfile",
  "tokio",
  "url",
 ]

@@ -2835,6 +2835,10 @@ mail:
   move: "移到"
   send_unknown: "Outlook 未确认此邮件已发送。再次发送前，请检查“已发送邮件”。"
   send_failed: "邮件未发送，仍在草稿中。"
+  files_loading: "正在加载附件…"
+  files_failed: "无法加载附件。"
+  file_saved: "已保存。单击可在文件夹中显示。"
+  save_failed: "无法保存文件。"
   compose:
     attach: "附加文件"
     bcc: "密送"

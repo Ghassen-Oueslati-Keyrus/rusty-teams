@@ -1,6 +1,8 @@
 //! Pictures in a mail body. Web pictures stay blocked until the reader asks for them, and then
 //! load only over https from a public host. The rest shows as a placeholder with its alt text.
 
+use std::sync::Arc;
+
 use app_mail_state::{BodyImage, ImageKind};
 use app_ui_kit::render::hooks::open_link;
 use app_ui_kit::widgets::icon;
@@ -16,10 +18,17 @@ const MAX_WIDTH: f32 = 600.;
 const PLACEHOLDER_WIDTH: f32 = 160.;
 const PLACEHOLDER_HEIGHT: f32 = 90.;
 
-pub(crate) fn body_image(image: &BodyImage, allowed: bool, id: String) -> AnyElement {
+/// `inline` is the `cid:` picture once fetched: part of the message, it shows without asking.
+pub(crate) fn body_image(
+    image: &BodyImage,
+    allowed: bool,
+    id: String,
+    inline: Option<Arc<Image>>,
+) -> AnyElement {
     let (width, height) = image_size(image.width, image.height);
     let source = match image.kind {
         ImageKind::Remote if allowed => safe_remote_image_source(&image.url),
+        ImageKind::Inline => inline.map(ImageSource::Image),
         _ => None,
     };
     let frame = div()

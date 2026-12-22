@@ -883,6 +883,10 @@ mail:
   move: "Mover a"
   send_unknown: "Outlook no confirmó que este correo se enviara. Revisa Elementos enviados antes de volver a enviarlo."
   send_failed: "El correo no se envió. Sigue en tus borradores."
+  files_loading: "Cargando adjuntos…"
+  files_failed: "No se pudieron cargar los adjuntos."
+  file_saved: "Guardado. Haz clic para verlo en la carpeta."
+  save_failed: "No se pudo guardar el archivo."
   compose:
     attach: "Adjuntar archivos"
     bcc: "CCO"

@@ -9,6 +9,7 @@ pub mod compose;
 pub mod demo;
 mod drafts;
 mod error;
+mod files;
 mod mail_store;
 mod mail_sync;
 mod outbox;
@@ -17,6 +18,7 @@ pub use actions::{PendingAction, Replay, Triage, Undo, replay_actions};
 pub use api::{ApiError, Limited, MailApi};
 pub use drafts::{DraftFile, DraftState, LocalDraft};
 pub use error::{Error, Result};
+pub use files::{INLINE_PICTURE_LIMIT, file_bytes, inline_file, message_files};
 pub use mail_store::{
     Cursor, FolderRow, FolderSync, HIGHLIGHT_END, HIGHLIGHT_START, ListRow, MAIL_DATABASE_FILE,
     MailStore, MessageDetail, SearchRow, cached_inbox_unread, from_millis, mail_database_files,

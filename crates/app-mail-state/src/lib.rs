@@ -6,6 +6,7 @@
 
 pub mod body;
 pub mod compose;
+pub mod files;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use state::backend::ConnectionState;
 use state::notice::NoticeAction;
 
 pub use body::{BodyImage, BodyPart, ImageKind, PreparedBody};
+pub use files::{MessageFiles, download_key};
 
 /// Rows a list read adds; the list asks for more as it nears its end.
 pub const LIST_PAGE: usize = 100;
@@ -101,6 +103,7 @@ pub struct MailState {
     replaying: bool,
     replay_again: bool,
     compose: compose::ComposeSlot,
+    files: files::FileSlot,
     _app_observer: Option<Subscription>,
 }
 
@@ -185,6 +188,7 @@ impl MailState {
             replaying: false,
             replay_again: false,
             compose: Default::default(),
+            files: Default::default(),
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -988,8 +992,9 @@ impl MailState {
                         let waiting = this.thread.iter().any(|message| message.id == id);
                         match fetched {
                             Some(Ok(Some(prepared))) => {
-                                this.cache_body(id, prepared);
+                                this.cache_body(id.clone(), prepared);
                                 if waiting {
+                                    this.load_files(&id, cx);
                                     cx.notify();
                                 }
                             }
@@ -1119,6 +1124,7 @@ impl MailState {
     }
 
     fn load_body(&mut self, message_id: String, cx: &mut Context<Self>) {
+        self.load_files(&message_id, cx);
         if self.bodies.contains_key(&message_id) {
             self.touch_body(&message_id);
             return;
@@ -1160,7 +1166,11 @@ impl MailState {
             this.update(cx, |this, cx| {
                 this.loading_bodies.remove(&message_id);
                 match prepared {
-                    Some(Ok(prepared)) => this.cache_body(message_id, prepared),
+                    Some(Ok(prepared)) => {
+                        this.cache_body(message_id.clone(), prepared);
+                        // The list may be waiting for the body to know its pictures.
+                        this.load_files(&message_id, cx);
+                    }
                     Some(Err(error)) => {
                         this.sync_failed(&error);
                         this.failed_bodies.insert(message_id);
@@ -1274,5 +1284,7 @@ pub(crate) fn error_kind(error: &mail::Error) -> &'static str {
 
 #[cfg(test)]
 mod compose_tests;
+#[cfg(test)]
+mod files_tests;
 #[cfg(test)]
 mod tests;

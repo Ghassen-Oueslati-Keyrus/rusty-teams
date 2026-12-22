@@ -2835,6 +2835,10 @@ mail:
   move: "Verschieben nach"
   send_unknown: "Outlook hat nicht bestätigt, dass diese E-Mail gesendet wurde. Prüfe „Gesendete Elemente“, bevor du sie erneut sendest."
   send_failed: "Die E-Mail wurde nicht gesendet. Sie ist weiterhin in deinen Entwürfen."
+  files_loading: "Anhänge werden geladen…"
+  files_failed: "Anhänge konnten nicht geladen werden."
+  file_saved: "Gespeichert. Klicken, um im Ordner anzuzeigen."
+  save_failed: "Die Datei konnte nicht gespeichert werden."
   compose:
     attach: "Dateien anfügen"
     bcc: "Bcc"
