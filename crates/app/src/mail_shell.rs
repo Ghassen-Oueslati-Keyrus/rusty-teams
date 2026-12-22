@@ -10,11 +10,16 @@ use crate::app_state::AppState;
 pub(crate) struct MailSlot {
     view: Option<Entity<MailView>>,
     shown: bool,
+    badge_read: bool,
 }
 
 impl MailSlot {
     /// Shows or hides the page; the first show makes it.
     pub(crate) fn sync_shown(&mut self, shown: bool, state: &Entity<AppState>, cx: &mut App) {
+        if !self.badge_read {
+            self.badge_read = true;
+            read_cached_badge(state, cx);
+        }
         if shown && self.view.is_none() {
             let state = state.clone();
             self.view = Some(cx.new(|cx| MailView::new(state, cx)));
@@ -48,4 +53,35 @@ impl MailSlot {
             window.focus(&handle, cx);
         }
     }
+}
+
+/// The rail shows the Inbox unread count before Mail opens: read from the mail database the
+/// last run left, off the UI thread, without creating or migrating it. Mail never opened on
+/// this account: no file, no badge.
+fn read_cached_badge(state: &Entity<AppState>, cx: &mut App) {
+    let app = state.read(cx);
+    if !app.mail_available() {
+        return;
+    }
+    let id = state.entity_id();
+    if app.mode.demo {
+        let count = mail::demo::inbox_unread(mail::demo::bulk());
+        state::mail_slot::set_mail_unread(id, count, cx);
+        return;
+    }
+    let Some(path) = app.database.as_deref().map(app_mail::mail_database_path) else {
+        return;
+    };
+    let reading = cx.background_spawn(async move { mail::cached_inbox_unread(&path) });
+    cx.spawn(async move |cx| {
+        if let Ok(Some(count)) = reading.await {
+            cx.update(|cx| {
+                // Mail may have opened meanwhile and set a fresher count.
+                if state::mail_slot::mail_unread(id, cx) == 0 {
+                    state::mail_slot::set_mail_unread(id, count, cx);
+                }
+            });
+        }
+    })
+    .detach();
 }

@@ -201,6 +201,8 @@ impl RailView {
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&sidebar, |_, _, cx| cx.notify()),
         ];
+        // fork: mail (the Inbox unread count; only the rail redraws for it)
+        observations.push(cx.observe_global::<crate::mail_slot::MailUnread>(|_, cx| cx.notify()));
         let runs = runs_handle(cx);
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
@@ -293,7 +295,13 @@ impl Render for RailView {
             calls,
             agents,
         );
-        with_mail(&mut items, self.state.read(cx).mail_available()); // fork: mail
+        // fork: mail
+        let mail_unread = crate::mail_slot::mail_unread(self.state.entity_id(), cx);
+        with_mail(
+            &mut items,
+            self.state.read(cx).mail_available(),
+            mail_unread,
+        );
         v_flex()
             .debug_selector(|| "shell/islands/rail".into())
             .w(px(RAIL_WIDTH))
@@ -312,7 +320,7 @@ fn position(items: &[RailItem], tab: SidebarTab) -> Option<usize> {
 }
 
 /// Mail sits under Calendar, as in the Teams rail where Outlook apps are pinned.
-fn with_mail(items: &mut Vec<RailItem>, available: bool) {
+fn with_mail(items: &mut Vec<RailItem>, available: bool, unread: u32) {
     if !available {
         return;
     }
@@ -327,14 +335,14 @@ fn with_mail(items: &mut Vec<RailItem>, available: bool) {
             label: tr("mail.title"),
             shortcut_label: "Open Mail",
             icon: IconName::Mail,
-            badge: RailBadge::None,
+            badge: count_badge_for(unread as usize),
         },
     );
 }
 
 #[cfg(test)]
 mod mail_rail_tests {
-    use super::{display_label, rail_items, with_mail};
+    use super::{RailBadge, display_label, rail_items, with_mail};
     use crate::views::sidebar::SidebarTab;
 
     #[test]
@@ -342,7 +350,7 @@ mod mail_rail_tests {
         let _guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         let mut items = rail_items(0, 0, false, true, true, true, None);
-        with_mail(&mut items, true);
+        with_mail(&mut items, true, 4);
         let tabs: Vec<SidebarTab> = items.iter().map(|item| item.tab).collect();
         assert_eq!(
             tabs,
@@ -356,8 +364,9 @@ mod mail_rail_tests {
             ]
         );
         assert_eq!(display_label(&items[4]), "Mail");
+        assert_eq!(items[4].badge, RailBadge::Count(4));
         let mut items = rail_items(0, 0, false, true, true, true, None);
-        with_mail(&mut items, false);
+        with_mail(&mut items, false, 4);
         assert!(items.iter().all(|item| item.tab != SidebarTab::Mail));
     }
 }

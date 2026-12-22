@@ -37,7 +37,7 @@ pub mod image_view_gallery;
 pub mod importance;
 mod live_backoff;
 pub mod local_previews;
-mod mail_slot; // fork: mail
+pub mod mail_slot; // fork: mail
 pub mod manage_team;
 pub mod message_actions;
 pub mod notice;

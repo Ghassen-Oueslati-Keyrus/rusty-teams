@@ -4,3 +4,6 @@
 pub mod views;
 
 pub use app_widgets::*;
+
+/// For the shell: where an account's mail database lives, to read the rail badge early.
+pub use app_mail_state::mail_database_path;
