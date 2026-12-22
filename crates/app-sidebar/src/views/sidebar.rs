@@ -115,6 +115,7 @@ pub enum SidebarTab {
     Chats,
     Channels,
     Calendar,
+    Mail, // fork: mail
     Calls,
     Agents,
 }
@@ -126,6 +127,7 @@ impl SidebarTab {
             SidebarTab::Chats => tr("rail.chat"),
             SidebarTab::Channels => tr("rail.teams"),
             SidebarTab::Calendar => tr("rail.calendar"),
+            SidebarTab::Mail => tr("mail.title"), // fork: mail
             SidebarTab::Calls => tr("rail.calls"),
             SidebarTab::Agents => tr("rail.agents"),
         }
@@ -138,6 +140,7 @@ impl SidebarTab {
             SidebarTab::Chats => "chats",
             SidebarTab::Channels => "channels",
             SidebarTab::Calendar => "calendar",
+            SidebarTab::Mail => "mail", // fork: mail
             SidebarTab::Calls => "calls",
             SidebarTab::Agents => "agents",
         }
@@ -149,6 +152,7 @@ impl SidebarTab {
             SidebarTab::Chats,
             SidebarTab::Channels,
             SidebarTab::Calendar,
+            SidebarTab::Mail, // fork: mail
             SidebarTab::Calls,
             SidebarTab::Agents,
         ]
@@ -616,6 +620,7 @@ impl SidebarView {
         match tab {
             SidebarTab::Agents => crate::agents::agents_enabled(cx),
             SidebarTab::Calendar => state.calendar_available(),
+            SidebarTab::Mail => state.mail_available(), // fork: mail
             SidebarTab::Channels => state.mode.capabilities().teams_and_channels,
             SidebarTab::Calls => state.mode.capabilities().calls(),
             SidebarTab::Activity | SidebarTab::Chats => true,
@@ -710,6 +715,7 @@ impl SidebarView {
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
             | SidebarTab::Calendar
+            | SidebarTab::Mail // fork: mail
             | SidebarTab::Calls
             | SidebarTab::Agents => None,
         };
@@ -2670,6 +2676,7 @@ impl Render for SidebarView {
                 None => div().into_any_element(),
             },
             SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
+            SidebarTab::Mail => div().into_any_element(), // fork: mail
         };
         let header = match self.tab {
             SidebarTab::Chats => Some(
@@ -2696,6 +2703,7 @@ impl Render for SidebarView {
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
+            SidebarTab::Mail => None, // fork: mail
         };
         v_flex()
             .debug_selector(|| "shell/islands/sidebar".into())

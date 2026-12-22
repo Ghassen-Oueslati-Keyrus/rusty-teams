@@ -22,6 +22,8 @@ const FEATURES: &[(&str, &[&str])] = &[
     ("app-agents", &[]),
     ("app-calendar", &["app-calendar-state", "app-people"]),
     ("app-calendar-state", &[]),
+    ("app-mail", &["app-mail-state"]), // fork: mail
+    ("app-mail-state", &[]),           // fork: mail
     ("app-composer", &["app-people"]),
     (
         "app-conversation",

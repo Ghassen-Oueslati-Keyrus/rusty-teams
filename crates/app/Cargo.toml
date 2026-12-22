@@ -30,6 +30,7 @@ app-agents.workspace = true
 app-base.workspace = true
 app-calendar-state.workspace = true
 app-calendar.workspace = true
+app-mail = { path = "../app-mail" } # fork: mail
 app-call-model.workspace = true
 app-call.workspace = true
 app-cards.workspace = true

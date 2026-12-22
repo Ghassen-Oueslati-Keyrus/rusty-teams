@@ -292,6 +292,7 @@ pub struct AppShell {
     manage_team_page: Entity<ManageTeamPage>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
+    mail: crate::mail_shell::MailSlot, // fork: mail
     calls_shown: bool,
     shown_quick_view: Option<QuickView>,
     conversation: Entity<ConversationView>,
@@ -337,7 +338,11 @@ pub struct AppShell {
 }
 
 fn covers_conversation(tab: SidebarTab) -> bool {
-    matches!(tab, SidebarTab::Calendar | SidebarTab::Calls)
+    // fork: mail (Mail covers the conversation like Calendar)
+    matches!(
+        tab,
+        SidebarTab::Calendar | SidebarTab::Calls | SidebarTab::Mail
+    )
 }
 
 fn shell_event(event: &AppEvent) -> bool {
@@ -365,6 +370,11 @@ fn shell_event(event: &AppEvent) -> bool {
 }
 
 impl AppShell {
+    #[cfg(test)]
+    pub(crate) fn sidebar_for_tests(&self) -> &Entity<SidebarView> {
+        &self.sidebar // fork: mail
+    }
+
     #[cfg(test)]
     pub(crate) fn switcher_open(&self) -> bool {
         self.switcher.is_some()
@@ -396,7 +406,9 @@ impl AppShell {
     }
 
     fn leave_calendar_on_selection(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
+        let tab = self.sidebar.read(cx).tab();
+        if tab != SidebarTab::Calendar && tab != SidebarTab::Mail {
+            // fork: mail (also leaves Mail for a chat opened from elsewhere)
             return;
         }
         let selection = self.state.read(cx).selection.clone();
@@ -540,6 +552,9 @@ impl AppShell {
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar {
                         this.restore_focus(window, cx);
                     }
+                    if this.sidebar.read(cx).tab() == SidebarTab::Mail {
+                        this.mail.focus(window, cx); // fork: mail
+                    }
                     cx.notify();
                 }
                 SidebarEvent::NewChannelPost => this.conversation.update(cx, |conversation, cx| {
@@ -674,6 +689,7 @@ impl AppShell {
             manage_team_page,
             calls_page,
             calendar_shown: false,
+            mail: Default::default(), // fork: mail
             calls_shown: false,
             shown_quick_view: None,
             conversation,
@@ -1540,6 +1556,11 @@ impl AppShell {
                     }),
             )
             .child(match () {
+                // fork: mail
+                _ if self.mail.shown() => self
+                    .mail
+                    .element()
+                    .unwrap_or_else(|| div().into_any_element()),
                 _ if calls_open => self
                     .calls_page
                     .clone()
@@ -1648,16 +1669,18 @@ impl Render for AppShell {
         let splash = self.render_splash(window, cx);
         let calendar_open = calendar_tab;
         let calls_open = calls_tab;
-        let show_sidebar = !calendar_open && !calls_open;
+        let mail_open = self.sidebar.read(cx).tab() == SidebarTab::Mail; // fork: mail
+        let show_sidebar = !calendar_open && !calls_open && !mail_open; // fork: mail
         let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
         self.sync_shown(
             calendar_open,
             calls_open,
-            calendar_open || calls_open || quick_view_open || manage_team_open,
+            calendar_open || calls_open || quick_view_open || manage_team_open || mail_open, // fork: mail
             cx,
         );
+        self.mail.sync_shown(mail_open, &self.state, cx); // fork: mail
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
         let downloads = downloads_button(&self.state, window, cx);
         let settings_more = settings_more_button(&self.state, window, cx);
