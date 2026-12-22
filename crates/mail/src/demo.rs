@@ -37,14 +37,14 @@ fn me() -> MailAddress {
     }
 }
 
-fn folder(id: &str, name: &str, parent: Option<&str>, unread: u32, total: u32) -> MailFolder {
+fn folder(id: &str, name: &str, parent: &str) -> MailFolder {
     MailFolder {
         id: id.into(),
         display_name: name.into(),
-        parent_folder_id: parent.map(str::to_owned),
+        parent_folder_id: Some(parent.to_owned()),
         child_folder_count: 0,
-        unread_item_count: unread,
-        total_item_count: total,
+        unread_item_count: 0,
+        total_item_count: 0,
     }
 }
 
@@ -310,6 +310,24 @@ fn to_message(seed: &Seed, now: DateTime<Utc>) -> MailMessage {
     }
 }
 
+/// Bulk demo mail, to measure Mail at scale: `RUSTY_TEAMS_MAIL_DEMO_BULK=10000`.
+pub fn bulk() -> usize {
+    std::env::var("RUSTY_TEAMS_MAIL_DEMO_BULK")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The Inbox unread count of the demo mailbox with `bulk` more messages, for the rail badge
+/// before Mail opens.
+pub fn inbox_unread(bulk: usize) -> u32 {
+    SEEDS
+        .iter()
+        .filter(|seed| seed.folder == "inbox" && !seed.read)
+        .count() as u32
+        + bulk.div_ceil(4) as u32
+}
+
 /// The demo mailbox: Outlook's folders, two of the user's own with a child, and mail in each.
 /// `bulk` more messages go into the Inbox, for scrolling and search at scale.
 pub fn seed(store: &MailStore, now: DateTime<Utc>, bulk: usize) -> Result<()> {
@@ -322,35 +340,21 @@ pub fn seed(store: &MailStore, now: DateTime<Utc>, bulk: usize) -> Result<()> {
         (WellKnownFolder::Junk, "junk"),
     ]
     .map(|(folder, id)| (folder, id.to_owned()));
-    let unread = |folder: &str| {
-        SEEDS
-            .iter()
-            .filter(|seed| seed.folder == folder && !seed.read)
-            .count() as u32
-    };
-    let total = |folder: &str| SEEDS.iter().filter(|seed| seed.folder == folder).count() as u32;
-    let mut folders: Vec<MailFolder> = [
-        ("inbox", "Inbox"),
-        ("drafts", "Drafts"),
-        ("sent", "Sent Items"),
-        ("archive", "Archive"),
-        ("deleted", "Deleted Items"),
-        ("junk", "Junk Email"),
-        ("projects", "Projects"),
-        ("receipts", "Receipts"),
+    // The counts start at zero: adding the messages below counts them, as new mail does.
+    let folders: Vec<MailFolder> = [
+        ("inbox", "Inbox", "root"),
+        ("drafts", "Drafts", "root"),
+        ("sent", "Sent Items", "root"),
+        ("archive", "Archive", "root"),
+        ("deleted", "Deleted Items", "root"),
+        ("junk", "Junk Email", "root"),
+        ("projects", "Projects", "root"),
+        ("receipts", "Receipts", "root"),
+        ("atlas", "Atlas", "projects"),
     ]
     .iter()
-    .map(|(id, name)| folder(id, name, Some("root"), unread(id), total(id)))
+    .map(|(id, name, parent)| folder(id, name, parent))
     .collect();
-    folders.push(folder(
-        "atlas",
-        "Atlas",
-        Some("projects"),
-        unread("atlas"),
-        total("atlas"),
-    ));
-    folders[0].unread_item_count += bulk.div_ceil(4) as u32;
-    folders[0].total_item_count += bulk as u32;
     store.replace_folders(&well_known, &folders)?;
 
     for folder in folders.iter().map(|folder| folder.id.as_str()) {
@@ -450,6 +454,23 @@ mod demo_tests {
         );
         assert_eq!(store.search("pineapple", 5).unwrap().len(), 0);
         assert_eq!(store.search("travel", 5).unwrap().len(), 2);
+        assert_eq!(store.unread("inbox").unwrap(), inbox_unread(0));
+    }
+
+    #[test]
+    fn the_badge_reads_a_saved_database_without_opening_it_for_writing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(crate::MAIL_DATABASE_FILE);
+        assert_eq!(crate::cached_inbox_unread(&path).unwrap(), None);
+        assert!(!path.exists(), "reading the count creates nothing");
+        {
+            let store = MailStore::open(&path).unwrap();
+            seed(&store, Utc::now(), 0).unwrap();
+        }
+        assert_eq!(
+            crate::cached_inbox_unread(&path).unwrap(),
+            Some(inbox_unread(0))
+        );
     }
 
     #[test]

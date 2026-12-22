@@ -24,6 +24,27 @@ pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
 
 /// The mail database and the files SQLite keeps beside it, for sign-out to remove.
+/// The Inbox unread count a mail database holds, for the rail badge before Mail opens. Opens
+/// the file read-only and never creates or migrates it; `None` when there is none yet.
+pub fn cached_inbox_unread(path: &Path) -> Result<Option<u32>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let count = connection
+        .query_row(
+            "SELECT unread FROM folders WHERE well_known = 'inbox'",
+            [],
+            |row| row.get::<_, u32>(0),
+        )
+        .optional();
+    // A file of an older or newer layout, or one still empty, simply has no count.
+    Ok(count.ok().flatten())
+}
+
 pub fn mail_database_files(folder: &Path) -> Vec<PathBuf> {
     ["", "-wal", "-shm", "-journal"]
         .iter()
@@ -250,7 +271,7 @@ impl MailStore {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         // A panic while the lock was held left no transaction open: SQLite rolls it back.
         self.connection
             .lock()
@@ -426,7 +447,8 @@ impl MailStore {
             let unseen: Vec<String> = transaction
                 .prepare_cached(
                     "SELECT id FROM messages WHERE folder_id = ?1 AND received >= ?2
-                     AND seen_round IS NOT ?3",
+                     AND seen_round IS NOT ?3
+                     AND id NOT IN (SELECT message_id FROM pending_actions)",
                 )?
                 .query_map(params![folder_id, since, round], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -468,7 +490,18 @@ impl MailStore {
                     if message.folder_id.is_empty() {
                         message.folder_id = folder_id.to_owned();
                     }
+                    // A change not yet sent stays on top of what Outlook still reports.
+                    crate::actions::overlay_pending(&transaction, &mut message)?;
+                    let before = unread_state(&transaction, &message.id)?;
                     let inserted = upsert_message(&transaction, &message, round, &mut touched)?;
+                    if round.is_none() {
+                        // A round from scratch re-reads mail the folder counts already hold.
+                        adjust_counts(
+                            &transaction,
+                            before,
+                            Some((message.folder_id.clone(), !message.is_read)),
+                        )?;
+                    }
                     applied.upserts += 1;
                     if inserted && !message.is_read && !message.is_draft {
                         applied.new_unread.push(message.id.clone());
@@ -480,7 +513,11 @@ impl MailStore {
                         .query_row([id], |row| row.get(0))
                         .optional()?;
                     if here.as_deref() == Some(folder_id) {
+                        let before = unread_state(&transaction, id)?;
                         remove_message(&transaction, id, &mut touched)?;
+                        if round.is_none() {
+                            adjust_counts(&transaction, before, None)?;
+                        }
                         applied.removals += 1;
                     }
                 }
@@ -598,6 +635,18 @@ impl MailStore {
             .query_row([message_id], |_| Ok(()))
             .optional()?
             .is_some())
+    }
+
+    /// The ids of a conversation's messages in one folder, for actions on the whole row.
+    pub fn conversation_ids(&self, folder_id: &str, conv_key: &str) -> Result<Vec<String>> {
+        Ok(self
+            .lock()
+            .prepare_cached(
+                "SELECT id FROM messages WHERE folder_id = ?1 AND conv_key = ?2
+                 ORDER BY received DESC, id DESC",
+            )?
+            .query_map([folder_id, conv_key], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn message(&self, message_id: &str) -> Result<Option<MessageDetail>> {
@@ -838,7 +887,50 @@ fn upsert_message(
     Ok(before.is_none())
 }
 
-fn remove_message(
+/// The folder of a cached message and whether it is unread.
+pub(crate) fn unread_state(
+    transaction: &Transaction<'_>,
+    message_id: &str,
+) -> Result<Option<(String, bool)>> {
+    Ok(transaction
+        .prepare_cached("SELECT folder_id, NOT is_read FROM messages WHERE id = ?1")?
+        .query_row([message_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+/// Keeps the folder counts Outlook gave in step with a message that arrived, left, moved or
+/// changed its read state.
+pub(crate) fn adjust_counts(
+    transaction: &Transaction<'_>,
+    before: Option<(String, bool)>,
+    after: Option<(String, bool)>,
+) -> Result<()> {
+    let change = |folder: &str, total: i64, unread: i64| -> Result<()> {
+        transaction
+            .prepare_cached(
+                "UPDATE folders SET total = MAX(0, total + ?2), unread = MAX(0, unread + ?3)
+                 WHERE id = ?1",
+            )?
+            .execute(params![folder, total, unread])?;
+        Ok(())
+    };
+    match (&before, &after) {
+        (Some((from, was)), Some((to, is))) if from == to => {
+            change(from, 0, i64::from(*is) - i64::from(*was))?
+        }
+        _ => {
+            if let Some((from, was)) = &before {
+                change(from, -1, -i64::from(*was))?;
+            }
+            if let Some((to, is)) = &after {
+                change(to, 1, i64::from(*is))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_message(
     transaction: &Transaction<'_>,
     message_id: &str,
     touched: &mut BTreeSet<(String, String)>,
@@ -866,7 +958,7 @@ fn remove_message(
 }
 
 /// Rebuilds the summary row of each touched conversation from its messages in that folder.
-fn refresh_conversations(
+pub(crate) fn refresh_conversations(
     transaction: &Transaction<'_>,
     touched: &BTreeSet<(String, String)>,
 ) -> Result<()> {
