@@ -41,10 +41,13 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 
 ### Size of the upstream diff
 
-At the end of Phase 8 (`git diff --numstat --diff-filter=M origin/main...HEAD`): 20 upstream
-files, 345 lines added and 9 removed, tests included, not counting `Cargo.lock` (58 lines,
-regenerated) and the language files (1,692 lines: a `mail:` section appended at the end of
-each, and one `open_mail` shortcut label).
+After the Done button, agents and MCP (`git diff --numstat --diff-filter=M origin/main...HEAD`):
+- 28 upstream files, 608 lines added and 11 removed, tests included.
+- Not counted: `Cargo.lock` (59 lines, regenerated) and the language files (1,797 lines: a
+  `mail:` section appended to each, and one `open_mail` shortcut label).
+- The largest new blocks are the three MCP mail tools (`crates/mcp/src/tools.rs`, 108 lines)
+  and the mail URLs (`crates/graph/src/urls.rs`, 71 lines).
+- At the end of Phase 8 it was 20 files, +345 −9.
 
 ## New files
 
@@ -176,23 +179,46 @@ each, and one `open_mail` shortcut label).
 
 ### Trial merge, 22 Dec 2026
 
-`fork/mail` at `97da8faf` merged with upstream `9bba00a` (21 commits ahead of the fork's
-base), in a throwaway worktree, not committed. Upstream had moved its UI crates from
-`crates/app-*` to `crates/ui/*` and dropped their glob re-exports. What the merge needed:
+The script is kept outside the repo. Each run worked in a throwaway worktree and committed
+nothing.
 
-- Conflicts: `crates/ui/people/src/views/mod.rs` (take upstream's, add `mod switcher_mail`),
-  the macOS check in `.github/workflows/test.yml` (upstream's list plus `-p app-mail
-  -p app-mail-state -p mail`), `Cargo.lock` (upstream's, regenerated).
-- Moves, to follow upstream's layout: `crates/app-mail` to `crates/ui/mail`,
-  `crates/app-mail-state` to `crates/ui/mail-state`, `center/mail_toast.rs` under
-  `crates/ui/notify`; their `../mail` paths become `../../mail`; `crates/mail` is added to the
-  workspace members, which upstream now lists by hand.
-- Three imports: `theme`, `settings_rows` and `image_memory` now come from `app_ui_kit`.
+**First run:** `fork/mail` at `97da8faf` merged with upstream `9bba00a`. Upstream had moved its
+UI crates from `crates/app-*` to `crates/ui/*` and dropped their glob re-exports.
 
-Everything else merged without conflict. The result builds, and the mail, shell, layout guard,
-crate layer, locale, switcher, rail and sign-out tests pass (393 tests, none failed). Before
-the merge, the fork's imports were named explicitly (`state::mail_slot`, `app_base::theme`) so
-the merge needs only the three lines above.
+**Second run, after agents and MCP:** `fork/mail` at `0cb388ec` merged with upstream
+`91daef9d`. Upstream had also split the agents code from `app-state` into `app-agents-state`,
+and `app-state` no longer depends on `agents` or `mcp`.
+
+What the merge needs:
+- **Conflicts:**
+  - `crates/ui/people/src/views/mod.rs`: take upstream's, keep one `mod switcher_mail`.
+  - The macOS check in `.github/workflows/test.yml`: upstream's list plus `-p app-mail
+    -p app-mail-state -p mail`.
+  - `Cargo.lock`: upstream's, regenerated.
+  - `crates/ui/state/Cargo.toml`: upstream's, plus `mail = { path = "../../mail" }` and
+    `mcp.workspace = true`, both marked `# fork: mail`. `mail_share.rs` uses the MCP mail
+    types.
+- **Moves, to follow upstream's layout:**
+  - `crates/app-mail` to `crates/ui/mail`, `crates/app-mail-state` to `crates/ui/mail-state`,
+    and `center/mail_toast.rs` under `crates/ui/notify`.
+  - Their `../mail` paths become `../../mail`.
+  - `crates/mail` is added to the workspace members, which upstream now lists by hand.
+- **Imports:**
+  - `theme`, `settings_rows` and `image_memory` come from `app_ui_kit`.
+  - In `app-agents-state`, the three fork hooks name `state::mail_share`, not
+    `crate::mail_share`.
+  - Mail's Agents menu names `app_agents_state::agents`, so `crates/ui/mail` depends on
+    `app-agents-state`, a shared crate that every feature may use.
+- **Before the second run:** `mail_share.rs` was changed to hand agents plain data. It needs
+  no `agents` crate, which `app-state` no longer has.
+
+- **Upstream added Arabic** (`ar.yml`), a complete language, so the language test asks for
+  every Mail string in it. The Arabic Mail section is kept in
+  `docs/fork-mail-locales/ar.yml`: append it to `crates/ui/base/locales/ar.yml`, and add
+  `open_mail` after `open_calendar` under `shortcuts.label`.
+
+**Result of the second run:** it builds. The mail, MCP, shell, layout guard, crate layer,
+locale, switcher, rail, notification and sign-out tests pass: 560 tests, none failed.
 
 ## Performance baseline
 
@@ -414,6 +440,9 @@ on 22 Dec 2026. Findings, and what became of them:
 12. A few upstream lines changed outside `// fork: mail` blocks (an import re-wrapped by
     rustfmt, a `mut`, one `else if`, a test accessor). Fixed: each is marked, and the import
     is on its own line.
+
+After these changes the calendar, chat and call suites still pass (1,331 tests:
+`cargo t -- calendar engine conversation call composer sidebar`).
 
 ### Review of the Done button, agents and MCP (22 Dec 2026)
 
