@@ -18,3 +18,7 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+
+# fork: mail
+[dev-dependencies]
+serde_json.workspace = true

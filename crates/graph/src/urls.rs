@@ -357,6 +357,11 @@ pub fn user_by_address(address: &str) -> String {
     )
 }
 
+// fork: mail
+pub fn mail_folder(folder: &str) -> String {
+    format!("{GRAPH}/v1.0/me/mailFolders/{}", segment(folder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
