@@ -1,0 +1,250 @@
+//! What sync needs from Graph, as a trait so tests can script the answers.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use graph::{Graph, MailBody, MailDeltaPage, MailFolder, MailMessage, MailUpdate, WellKnownFolder};
+use tokio::sync::Semaphore;
+
+/// Mail requests at a time. Graph allows 4 per mailbox, and calendar calls share them.
+pub const MAX_MAIL_REQUESTS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApiError {
+    /// HTTP 410: the delta link expired. The folder syncs again from scratch.
+    #[error("delta link expired")]
+    Gone,
+    /// HTTP 429 or 503 after the session's own retries.
+    #[error("throttled")]
+    Throttled { retry_after: Option<Duration> },
+    /// No answer: no network, or the host did not respond. `maybe_sent` when a write may have
+    /// reached Graph before the connection failed.
+    #[error("offline")]
+    Offline { maybe_sent: bool },
+    /// The Teams session needs a sign-in, or has no token for mail.
+    #[error("sign-in needed")]
+    SignIn,
+    /// Graph refused the request. Never retried.
+    #[error("HTTP {status}")]
+    Refused { status: u16 },
+    #[error("unexpected answer")]
+    Unexpected,
+}
+
+impl ApiError {
+    pub fn transient(&self) -> bool {
+        matches!(
+            self,
+            ApiError::Throttled { .. } | ApiError::Offline { .. } | ApiError::SignIn
+        )
+    }
+
+    /// Only status codes and kinds: the answer text can carry mail data.
+    pub fn from_graph(error: &graph::Error) -> Self {
+        match error {
+            graph::Error::Session(session) => match session {
+                session::Error::Api { status, .. } => match *status {
+                    0 => ApiError::Offline { maybe_sent: false },
+                    // The session already renewed the token once: a 401 left is a sign-in.
+                    401 => ApiError::SignIn,
+                    410 => ApiError::Gone,
+                    429 | 503 => ApiError::Throttled { retry_after: None },
+                    status => ApiError::Refused { status },
+                },
+                session::Error::NoFreshToken { .. } | session::Error::LoginRequired(_) => {
+                    ApiError::SignIn
+                }
+                session::Error::NoBrowser { .. } | session::Error::NoAppTab => {
+                    ApiError::Offline { maybe_sent: false }
+                }
+                session::Error::Cdp(_) => ApiError::Offline { maybe_sent: false },
+                session::Error::WriteInterrupted(_) => ApiError::Offline { maybe_sent: true },
+            },
+            _ => ApiError::Unexpected,
+        }
+    }
+}
+
+pub type ApiResult<T> = std::result::Result<T, ApiError>;
+
+/// Graph's mail calls. Implemented by [`Graph`], and by scripted fakes in tests.
+pub trait MailApi: Send + Sync + 'static {
+    fn well_known_folders(
+        &self,
+    ) -> impl Future<Output = ApiResult<Vec<(WellKnownFolder, String)>>> + Send;
+    fn folders(&self) -> impl Future<Output = ApiResult<Vec<MailFolder>>> + Send;
+    fn delta_start(
+        &self,
+        folder_id: &str,
+        since: DateTime<Utc>,
+    ) -> impl Future<Output = ApiResult<MailDeltaPage>> + Send;
+    fn delta_at(&self, link: &str) -> impl Future<Output = ApiResult<MailDeltaPage>> + Send;
+    fn older(
+        &self,
+        folder_id: &str,
+        before: DateTime<Utc>,
+    ) -> impl Future<Output = ApiResult<Vec<MailMessage>>> + Send;
+    fn body(&self, message_id: &str) -> impl Future<Output = ApiResult<MailBody>> + Send;
+    fn update(
+        &self,
+        message_id: &str,
+        update: MailUpdate,
+    ) -> impl Future<Output = ApiResult<()>> + Send;
+    fn move_to(
+        &self,
+        message_id: &str,
+        folder_id: &str,
+    ) -> impl Future<Output = ApiResult<()>> + Send;
+}
+
+fn mapped<T>(result: graph::Result<T>) -> ApiResult<T> {
+    result.map_err(|error| ApiError::from_graph(&error))
+}
+
+impl MailApi for Graph {
+    async fn well_known_folders(&self) -> ApiResult<Vec<(WellKnownFolder, String)>> {
+        mapped(self.well_known_folder_ids().await)
+    }
+
+    async fn folders(&self) -> ApiResult<Vec<MailFolder>> {
+        mapped(self.mail_folders().await)
+    }
+
+    async fn delta_start(&self, folder_id: &str, since: DateTime<Utc>) -> ApiResult<MailDeltaPage> {
+        mapped(self.mail_delta_start(folder_id, since).await)
+    }
+
+    async fn delta_at(&self, link: &str) -> ApiResult<MailDeltaPage> {
+        mapped(self.mail_delta_at(link).await)
+    }
+
+    async fn older(&self, folder_id: &str, before: DateTime<Utc>) -> ApiResult<Vec<MailMessage>> {
+        mapped(self.mail_older(folder_id, before).await)
+    }
+
+    async fn body(&self, message_id: &str) -> ApiResult<MailBody> {
+        mapped(self.mail_body(message_id).await)
+    }
+
+    async fn update(&self, message_id: &str, update: MailUpdate) -> ApiResult<()> {
+        mapped(self.update_mail(message_id, update).await)
+    }
+
+    async fn move_to(&self, message_id: &str, folder_id: &str) -> ApiResult<()> {
+        mapped(self.move_mail(message_id, folder_id).await)
+    }
+}
+
+/// At most [`MAX_MAIL_REQUESTS`] calls of the inner API at a time, over all clones.
+pub struct Limited<A> {
+    inner: Arc<A>,
+    permits: Arc<Semaphore>,
+}
+
+impl<A> Clone for Limited<A> {
+    fn clone(&self) -> Self {
+        Limited {
+            inner: self.inner.clone(),
+            permits: self.permits.clone(),
+        }
+    }
+}
+
+impl<A: MailApi> Limited<A> {
+    pub fn new(inner: A) -> Self {
+        Limited {
+            inner: Arc::new(inner),
+            permits: Arc::new(Semaphore::new(MAX_MAIL_REQUESTS)),
+        }
+    }
+
+    pub fn inner(&self) -> &A {
+        &self.inner
+    }
+
+    async fn run<T, F: Future<Output = ApiResult<T>>>(
+        &self,
+        call: impl FnOnce(Arc<A>) -> F,
+    ) -> ApiResult<T> {
+        let _permit = self
+            .permits
+            .acquire()
+            .await
+            .map_err(|_| ApiError::Unexpected)?;
+        call(self.inner.clone()).await
+    }
+}
+
+impl<A: MailApi> MailApi for Limited<A> {
+    async fn well_known_folders(&self) -> ApiResult<Vec<(WellKnownFolder, String)>> {
+        self.run(|api| async move { api.well_known_folders().await })
+            .await
+    }
+
+    async fn folders(&self) -> ApiResult<Vec<MailFolder>> {
+        self.run(|api| async move { api.folders().await }).await
+    }
+
+    async fn delta_start(&self, folder_id: &str, since: DateTime<Utc>) -> ApiResult<MailDeltaPage> {
+        self.run(|api| async move { api.delta_start(folder_id, since).await })
+            .await
+    }
+
+    async fn delta_at(&self, link: &str) -> ApiResult<MailDeltaPage> {
+        self.run(|api| async move { api.delta_at(link).await })
+            .await
+    }
+
+    async fn older(&self, folder_id: &str, before: DateTime<Utc>) -> ApiResult<Vec<MailMessage>> {
+        self.run(|api| async move { api.older(folder_id, before).await })
+            .await
+    }
+
+    async fn body(&self, message_id: &str) -> ApiResult<MailBody> {
+        self.run(|api| async move { api.body(message_id).await })
+            .await
+    }
+
+    async fn update(&self, message_id: &str, update: MailUpdate) -> ApiResult<()> {
+        self.run(|api| async move { api.update(message_id, update).await })
+            .await
+    }
+
+    async fn move_to(&self, message_id: &str, folder_id: &str) -> ApiResult<()> {
+        self.run(|api| async move { api.move_to(message_id, folder_id).await })
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_errors_map_to_kinds_without_text() {
+        let api = |status| {
+            graph::Error::Session(session::Error::api(
+                status,
+                "https://graph.microsoft.com/v1.0/me/messages",
+                serde_json::json!({ "error": { "message": "someone@example.com" } }),
+            ))
+        };
+        assert_eq!(ApiError::from_graph(&api(410)), ApiError::Gone);
+        assert_eq!(
+            ApiError::from_graph(&api(0)),
+            ApiError::Offline { maybe_sent: false }
+        );
+        assert!(ApiError::from_graph(&api(429)).transient());
+        assert_eq!(
+            ApiError::from_graph(&api(404)),
+            ApiError::Refused { status: 404 }
+        );
+        let interrupted = graph::Error::Session(session::Error::WriteInterrupted("tab".into()));
+        assert_eq!(
+            ApiError::from_graph(&interrupted),
+            ApiError::Offline { maybe_sent: true }
+        );
+    }
+}
