@@ -303,7 +303,17 @@ impl MailState {
             this.update(cx, |this, cx| match opened {
                 Ok((store, folders)) => {
                     this.store = Some(store);
-                    this.status = MailStatus::Ready;
+                    this.status = if this.mode.demo {
+                        mail::demo::status_shown().map_or(
+                            MailStatus::Ready,
+                            |status| match status {
+                                mail::demo::DemoStatus::Offline => MailStatus::Offline,
+                                mail::demo::DemoStatus::Failed => MailStatus::Failed,
+                            },
+                        )
+                    } else {
+                        MailStatus::Ready
+                    };
                     this.set_folders(folders, cx);
                     this.open_compose(cx);
                     this.load_settings(cx);
@@ -1347,6 +1357,8 @@ pub(crate) fn error_kind(error: &mail::Error) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod bench_tests;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]

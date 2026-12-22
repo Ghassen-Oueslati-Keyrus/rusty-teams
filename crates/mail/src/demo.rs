@@ -356,6 +356,22 @@ fn to_message(seed: &Seed, now: DateTime<Utc>) -> MailMessage {
     }
 }
 
+/// A state the demo shows instead of a working connection, for screenshots:
+/// `RUSTY_TEAMS_MAIL_DEMO_STATUS=offline` or `failed`. Only read with `--demo`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoStatus {
+    Offline,
+    Failed,
+}
+
+pub fn status_shown() -> Option<DemoStatus> {
+    match std::env::var("RUSTY_TEAMS_MAIL_DEMO_STATUS").ok()?.as_str() {
+        "offline" => Some(DemoStatus::Offline),
+        "failed" => Some(DemoStatus::Failed),
+        _ => None,
+    }
+}
+
 /// Bulk demo mail, to measure Mail at scale: `RUSTY_TEAMS_MAIL_DEMO_BULK=10000`.
 pub fn bulk() -> usize {
     std::env::var("RUSTY_TEAMS_MAIL_DEMO_BULK")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fork only (docs/fork-mail.md): startup, idle memory and idle CPU of `--demo`.
 
-Usage: scripts/fork-mail-bench.py [--bin target/release/teams] [--runs 5] [--idle 30] [--out FILE]
+Usage: scripts/fork-mail-bench.py [--bin target/release/teams] [--runs 5] [--idle 30] [--mail] [--out FILE]
 
 Each run starts the app with --demo on a private Xvfb display with software Vulkan (lavapipe),
 the same setup as scripts/headless-shot.sh, with every XDG folder in a throwaway directory.
@@ -16,6 +16,11 @@ the same setup as scripts/headless-shot.sh, with every XDG folder in a throwaway
 
 The demo is never idle: a meeting timer, typing dots and a build spinner keep drawing, so idle
 CPU is the cost of that scene under software rendering. Compare it only with the same method.
+
+- --mail: after the above, with 10,000 bulk demo messages (RUSTY_TEAMS_MAIL_DEMO_BULK), opens
+  Mail, waits for the list, and reports the RSS added, the longest prepaint-to-paint while it
+  opens, while scrolling the message list for 5 s, and while opening 5 messages one by one.
+  Before Mail opens the bulk setting does nothing, so the other numbers stay comparable.
 
 A first warm-up run is discarded. Prints the median and the range of the other runs.
 Absolute times are those of software rendering; compare numbers taken with the same method.
@@ -92,7 +97,36 @@ def scroll(display, x, y, seconds):
         down = not down
 
 
-def one_run(binary, idle, display):
+def click(display, x, y):
+    environment = dict(os.environ, DISPLAY=display)
+    environment.pop("WAYLAND_DISPLAY", None)
+    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], env=environment, check=False)
+
+
+def mail_measures(app, display, frame_log, memory_before):
+    before = len(frame_lines(frame_log))
+    click(display, 29, 322)  # Mail in the rail
+    time.sleep(8)  # the bulk demo mailbox is built off the UI thread
+    _, open_paint = worst(frame_lines(frame_log)[before:])
+    memory = memory_kb(app.pid)
+    before = len(frame_lines(frame_log))
+    scroll(display, 450, 500, 5)  # message list
+    time.sleep(1.2)
+    _, scroll_paint = worst(frame_lines(frame_log)[before:])
+    before = len(frame_lines(frame_log))
+    for row in range(5):
+        click(display, 450, 220 + row * 76)
+        time.sleep(0.8)
+    _, read_paint = worst(frame_lines(frame_log)[before:])
+    return {
+        "mail_added_rss_mb": round((memory["rss"] - memory_before["rss"]) / 1024, 1),
+        "mail_open_max_paint_ms": open_paint,
+        "mail_scroll_max_paint_ms": scroll_paint,
+        "mail_read_max_paint_ms": read_paint,
+    }
+
+
+def one_run(binary, idle, display, mail=False):
     home = tempfile.mkdtemp(prefix="fork-mail-bench-")
     frame_log = os.path.join(home, "frames.log")
     environment = dict(os.environ)
@@ -106,6 +140,8 @@ def one_run(binary, idle, display):
         XDG_STATE_HOME=os.path.join(home, "state"),
         XDG_CACHE_HOME=os.path.join(home, "cache"),
     )
+    if mail:
+        environment["RUSTY_TEAMS_MAIL_DEMO_BULK"] = "10000"
     errors = open(os.path.join(home, "stderr.log"), "w")
     started = time.monotonic()
     app = subprocess.Popen(
@@ -139,7 +175,9 @@ def one_run(binary, idle, display):
         scroll(display, 230, 500, 5)  # chat list
         time.sleep(1.2)
         scroll_gap, scroll_paint = worst(frame_lines(frame_log)[before:])
+        extra = mail_measures(app, display, frame_log, memory) if mail else {}
         return {
+            **extra,
             "scroll_longest_gap_ms": scroll_gap,
             "scroll_max_paint_ms": scroll_paint,
             "first_paint_ms": round(first_paint, 1),
@@ -171,6 +209,7 @@ def main():
     parser.add_argument("--bin", default="target/release/teams")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--idle", type=float, default=30.0)
+    parser.add_argument("--mail", action="store_true")
     parser.add_argument("--out")
     arguments = parser.parse_args()
 
@@ -184,7 +223,10 @@ def main():
     try:
         time.sleep(1)
         one_run(arguments.bin, 5, display)
-        runs = [one_run(arguments.bin, arguments.idle, display) for _ in range(arguments.runs)]
+        runs = [
+            one_run(arguments.bin, arguments.idle, display, arguments.mail)
+            for _ in range(arguments.runs)
+        ]
     finally:
         xvfb.terminate()
         xvfb.wait()
