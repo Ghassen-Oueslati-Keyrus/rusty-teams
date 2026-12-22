@@ -183,6 +183,10 @@ pub struct ReadMailParams {
 }
 
 const DEFAULT_MAIL_LIMIT: usize = 30;
+/// Agent runs on a mail use this conversation id (`state::mail_share`).
+const MAIL_CONVERSATION_PREFIX: &str = "fork-mail:";
+const MAIL_MCP_OFF: &str = "agent access is turned off (enable it in rusty-teams Settings > MCP)";
+const MAIL_NOT_WRITABLE: &str = "this conversation is an Outlook mail, not a Teams chat: rusty-teams does not write mail for agents. Give the reply text as your final answer; the user sends it from Mail";
 // fork: mail end
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -850,6 +854,9 @@ impl TeamsTools {
                 params.session_id.as_deref().unwrap_or_default(),
             ),
         ])?;
+        if params.conversation_id.starts_with(MAIL_CONVERSATION_PREFIX) {
+            return Err(MAIL_NOT_WRITABLE.to_owned()); // fork: mail
+        }
         let store = self.store()?;
         let kind = self.readable_kind(&store, &params.conversation_id)?;
         if !self.hub.policy().can_write(kind, &params.conversation_id) {
@@ -1298,6 +1305,9 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<SearchMailParams>,
     ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
         ensure_short(&[("query", &params.query)])?;
         let limit = params
             .limit
@@ -1319,6 +1329,9 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<RecentMailParams>,
     ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
         if let Some(folder) = &params.folder {
             ensure_short(&[("folder", folder)])?;
         }
@@ -1342,6 +1355,9 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ReadMailParams>,
     ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
         ensure_short(&[("message_id", &params.message_id)])?;
         let mail = self
             .source

@@ -705,22 +705,34 @@ impl MailState {
         let Some(store) = self.store.clone() else {
             return;
         };
+        // Written now, as a send does: quitting while Outlook saves keeps every edit.
+        let local_id = draft.local_id.clone();
+        let conv_key = draft.conv_key.clone();
+        let written = cx.background_spawn({
+            let store = store.clone();
+            async move { store.save_local_draft(&draft) }
+        });
         let api = self.api.clone().filter(|_| !self.mode.read_only);
-        let Some(api) = api else {
-            // The demo has no Outlook: the draft stays here.
-            cx.background_spawn(async move { store.save_local_draft(&draft) })
-                .detach();
-            self.raise_notice(tr("mail.compose.ready_done"), None, cx);
-            return;
-        };
-        self.mark_ready_when_saved(api, store, draft, cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = written.await {
+                log::warn!("mail: a draft was not kept: {}", error_kind(&error));
+            }
+            this.update(cx, |this, cx| match api {
+                Some(api) => this.mark_ready_when_saved(api, store, local_id, conv_key, cx),
+                // The demo has no Outlook: the draft stays here.
+                None => this.raise_notice(tr("mail.compose.ready_done"), None, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn mark_ready_when_saved(
         &mut self,
         api: Arc<Api>,
         store: Arc<MailStore>,
-        draft: LocalDraft,
+        local_id: String,
+        conv_key: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.compose.server_saving {
@@ -728,7 +740,7 @@ impl MailState {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEND_RECHECK).await;
                 this.update(cx, |this, cx| {
-                    this.mark_ready_when_saved(api, store, draft, cx)
+                    this.mark_ready_when_saved(api, store, local_id, conv_key, cx)
                 })
                 .ok();
             })
@@ -737,18 +749,23 @@ impl MailState {
         }
         self.compose.server_saving = true;
         let signature = Some(self.compose.signature.clone()).filter(|text| !text.is_empty());
-        let marking = app_base::runtime::spawn(async move {
-            store.save_local_draft(&draft)?;
-            mail::mark_ready(&*api, &store, &draft.local_id, signature.as_deref()).await
+        let marking = app_base::runtime::spawn({
+            let local_id = local_id.clone();
+            async move { mail::mark_ready(&*api, &store, &local_id, signature.as_deref()).await }
         });
         cx.spawn(async move |this, cx| {
             let marked = marking.await;
             this.update(cx, |this, cx| {
                 this.compose.server_saving = false;
-                this.compose.server_again = false;
                 match marked {
                     Ok(Ok(true)) => {
                         log::info!("mail: a draft is ready in Outlook");
+                        // Outlook holds it now: Reply in this conversation starts afresh.
+                        if let Some(conv_key) = &conv_key
+                            && this.compose.drafts_by_conv.get(conv_key) == Some(&local_id)
+                        {
+                            this.compose.drafts_by_conv.remove(conv_key);
+                        }
                         this.raise_notice(tr("mail.compose.ready_done"), None, cx);
                     }
                     Ok(Ok(false)) | Err(_) => {
@@ -758,6 +775,9 @@ impl MailState {
                         log::warn!("mail: a draft was not made ready: {}", error_kind(&error));
                         this.raise_notice(tr("mail.compose.ready_failed"), None, cx);
                     }
+                }
+                if std::mem::take(&mut this.compose.server_again) {
+                    this.save_to_outlook(SERVER_SAVE_DELAY, cx);
                 }
                 this.poll_now(cx);
             })

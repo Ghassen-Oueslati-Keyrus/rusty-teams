@@ -337,6 +337,24 @@ impl Graph {
         parse_body(&body).ok_or_else(|| session::Error::api(200, &url, Value::Null).into())
     }
 
+    /// The Outlook categories of one message.
+    pub async fn mail_categories(&self, message_id: &str) -> Result<Vec<String>> {
+        let url = format!("{}?$select=categories", urls::mail_message(message_id));
+        let body = self
+            .mail_send(mail_request(Method::Get, url, None, &[]))
+            .await?
+            .body;
+        Ok(body["categories"]
+            .as_array()
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     pub async fn update_mail(&self, message_id: &str, update: MailUpdate) -> Result<()> {
         self.mail_send(mail_request(
             Method::Patch,

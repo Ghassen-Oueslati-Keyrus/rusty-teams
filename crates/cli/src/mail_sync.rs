@@ -7,8 +7,9 @@
 //! error kinds: never a subject, an address or a body.
 //!
 //! `--draft-to ADDRESS` is the one write, and only on request: it saves a new draft to that
-//! address with a small text file through the app's own draft code, checks Outlook's copy, then
-//! discards it as Outlook's Discard does (to Deleted Items). Nothing is sent.
+//! address with a small text file through the app's own draft code, marks it with the category
+//! the Done button gives, checks Outlook's copy, then discards it as Outlook's Discard does (to
+//! Deleted Items). Nothing is sent.
 
 use std::time::Instant;
 
@@ -197,7 +198,7 @@ async fn files<A: MailApi>(api: &A, store: &MailStore, inbox: &str) -> BoxedResu
     Ok(())
 }
 
-async fn draft<A: MailApi>(api: &A, store: &MailStore, address: &str) -> BoxedResult<()> {
+async fn draft(api: &Limited<Graph>, store: &MailStore, address: &str) -> BoxedResult<()> {
     let local_id = "teams-probe-draft";
     let mut draft = LocalDraft::new(local_id.into(), ComposeKind::New, Utc::now());
     draft.to = vec![MailAddress {
@@ -219,25 +220,26 @@ async fn draft<A: MailApi>(api: &A, store: &MailStore, address: &str) -> BoxedRe
     store.add_draft_file(local_id, &file, &[b'x'; 2048])?;
 
     let started = Instant::now();
-    match mail::save_to_outlook(api, store, local_id, None).await {
-        Ok(Some(saved)) => println!(
-            "draft          saved to Outlook: {}, files uploaded {}/{} ({} ms)",
-            saved.is_saved(),
-            saved
-                .files
-                .iter()
-                .filter(|file| file.server_id.is_some())
-                .count(),
-            saved.files.len(),
+    // What the Done button does without the right to send: save with files, then the category.
+    match mail::mark_ready(api, store, local_id, None).await {
+        Ok(marked) => println!(
+            "draft          saved to Outlook and marked: {marked} ({} ms)",
             started.elapsed().as_millis()
         ),
-        Ok(None) => println!("draft          not saved"),
         Err(error) => println!("draft          failed: {}", kind(&error)),
     }
     let server_id = store
         .local_draft(local_id)?
         .and_then(|draft| draft.server_id);
     if let Some(server_id) = &server_id {
+        match api.inner().mail_categories(server_id).await {
+            Ok(names) => println!(
+                "draft category Outlook has {}: {}",
+                mail::READY_CATEGORY,
+                names.iter().any(|name| name == mail::READY_CATEGORY)
+            ),
+            Err(error) => println!("draft category failed: {error}"),
+        }
         match api.attachments(server_id).await {
             Ok(list) => println!("draft files    Outlook lists {} files", list.len()),
             Err(error) => println!("draft files    failed: {error}"),

@@ -1153,6 +1153,24 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     assert!(error.to_string().contains("already in use"), "{error}");
 }
 
+// fork: mail
+#[tokio::test]
+async fn mail_tools_need_the_app_and_a_mail_is_never_written() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (is_error, text) = call(&client, "search_mail", json!({"query": "plan"})).await;
+    assert!(is_error);
+    assert!(text.contains("not supported"), "{text}");
+    let (is_error, text) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": "fork-mail:c1", "text": "Yes"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("Outlook mail"), "{text}");
+}
+
 #[tokio::test]
 async fn meetings_and_transcripts_need_their_switches() {
     let harness = Harness::start(true).await;

@@ -415,6 +415,34 @@ on 22 Dec 2026. Findings, and what became of them:
     rustfmt, a `mut`, one `else if`, a test accessor). Fixed: each is marked, and the import
     is on its own line.
 
+### Review of the Done button, agents and MCP (22 Dec 2026)
+
+A fresh subagent reviewed commits `4401077f` and `b183c19a` by reading them. It found no send
+path, the category on the right message, and read-only MCP tools. Its findings:
+
+1. Long threads made agent prompts too long for one command-line argument (128 KiB on Linux,
+   32,767 characters on Windows). **Fixed:** the mail is capped at 16,000 characters and earlier
+   mails come as their previews.
+2. After Done, the draft stayed linked to its conversation, and Reply reopened a draft Outlook
+   may have sent. **Fixed:** `mark_ready` drops the local copy and the conversation link.
+3. Done saved locally only after the Outlook save, so quitting in between lost edits.
+   **Fixed:** the draft is written locally at once, as a send does.
+4. A save asked for during Done was dropped. **Fixed:** it runs after.
+5. Agent context reads on the UI thread. **Reduced:** one body read now, not up to 21.
+6. Drafts and deleted mail reached the agent as mails. **Fixed:** they are left out.
+7. The mail tools ignored the MCP master switch and answered in a guest org. **Fixed:** both
+   now refuse. Not fixed: clicking a mail run in a guest org's Agents panel does nothing,
+   because Mail is not available there.
+
+Checked live:
+- The probe's `--draft-to` run saved a draft to the owner's test address, and Outlook showed
+  the category `Rusty Teams` on it. The draft was then discarded.
+- In `--demo`, a stand-in `claude` on the PATH took "Answer this" from Mail. It received the
+  mail with its lines and list items, and the two earlier mails.
+- The built-in prompt tells the agent to post with `write_message`. For a mail id, that tool
+  now refuses and tells the agent to give the reply as its final answer: the app does not write
+  mail for agents.
+
 ## Screenshots
 
 `docs/screenshots/fork-mail/`, all `--demo` through `scripts/headless-shot.sh`:

@@ -66,8 +66,9 @@ pub async fn save_to_outlook<A: MailApi>(
 /// the user finds it in Drafts and sends it from Outlook.
 pub const READY_CATEGORY: &str = "Rusty Teams";
 
-/// Saves the draft to Outlook with its files, then gives it [`READY_CATEGORY`]. Returns
-/// whether Outlook has the draft with its category.
+/// Saves the draft to Outlook with its files, then gives it [`READY_CATEGORY`]. Outlook then
+/// holds the draft: the local copy goes, so a new answer in the conversation starts afresh.
+/// Returns whether Outlook has the draft with its category.
 pub async fn mark_ready<A: MailApi>(
     api: &A,
     store: &MailStore,
@@ -83,6 +84,7 @@ pub async fn mark_ready<A: MailApi>(
     };
     api.update(&server_id, MailUpdate::Categories(&[READY_CATEGORY]))
         .await?;
+    store.remove_local_draft(local_id)?;
     Ok(true)
 }
 
@@ -346,6 +348,10 @@ mod outbox_tests {
         assert!(
             !calls.iter().any(|call| call.starts_with("send")),
             "nothing is sent"
+        );
+        assert!(
+            store.local_draft("local-1").unwrap().is_none(),
+            "Outlook holds it now"
         );
     }
 

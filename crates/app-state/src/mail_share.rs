@@ -23,8 +23,12 @@ const UNKNOWN_FOLDER: &str = "no such mail folder";
 const UNKNOWN_MESSAGE: &str = "no such mail (use a message_id from search_mail or recent_mail)";
 const THREAD_LIMIT: usize = 20;
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
-/// An agent gets at most this much text of one mail.
+/// The MCP tools give at most this much text of one mail.
 const MAX_TEXT_CHARS: usize = 50_000;
+/// An agent action gets at most this much of the mail it runs on. Agents take the prompt as one
+/// command-line argument: Linux refuses one over 128 KiB, Windows a line over 32,767
+/// characters. The earlier mails of the thread come as their previews.
+const MAX_AGENT_CHARS: usize = 16_000;
 
 struct Shared {
     store: Arc<MailStore>,
@@ -101,12 +105,39 @@ fn person(address: &MailAddress) -> String {
     }
 }
 
+/// Ends of lines and list items in mail HTML.
+static LINE_BREAKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)<br\s*/?>|</?(p|div|tr|h[1-6]|blockquote|ol|ul)\b[^>]*>|<li\b[^>]*>")
+        .expect("valid pattern")
+});
+/// Stands for a line break while the tags go: whitespace would be folded away.
+const LINE_MARK: char = '\u{1e}';
+
+/// Mail HTML as plain text that keeps its lines, list items marked "- ".
+fn html_text(html: &str) -> String {
+    let marked = LINE_BREAKS.replace_all(html, |found: &regex::Captures| {
+        if found[0].to_ascii_lowercase().starts_with("<li") {
+            format!("{LINE_MARK}- ")
+        } else {
+            LINE_MARK.to_string()
+        }
+    });
+    let mut lines: Vec<String> = Vec::new();
+    for line in store::plain_text(&marked).split(LINE_MARK) {
+        let line = line.trim();
+        if !line.is_empty() || lines.last().is_some_and(|last| !last.is_empty()) {
+            lines.push(line.to_owned());
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
 /// The body as plain text, and whether it was downloaded; else the preview.
 fn text_of(store: &MailStore, message: &MessageDetail) -> (String, bool) {
     match store.body(&message.id) {
         Ok(Some(body)) => {
             let text = if body.html {
-                store::plain_text(&body.content)
+                html_text(&body.content)
             } else {
                 body.content
             };
@@ -124,17 +155,24 @@ fn local_time(received: i64) -> String {
         .unwrap_or_default()
 }
 
-/// What an agent action on a mail gets: the mail, and the earlier mails of its conversation.
+/// What an agent action on a mail gets: the mail, and the previews of the earlier mails of
+/// its conversation (not drafts, not deleted ones). One body read: it runs on the UI thread.
 pub fn agent_context(conversation_id: &str, message_id: &str) -> Option<MessageContext> {
     let conv_key = conv_key(conversation_id)?;
     let store = store()?;
     let message = store.message(message_id).ok()??;
-    let (text, _) = text_of(&store, &message);
+    let text: String = text_of(&store, &message)
+        .0
+        .chars()
+        .take(MAX_AGENT_CHARS)
+        .collect();
+    let deleted = store.folder_id(WellKnownFolder::Deleted).ok().flatten();
     let mut earlier: Vec<MessageDetail> = store
         .conversation(conv_key)
         .unwrap_or_default()
         .into_iter()
         .filter(|entry| entry.received < message.received && entry.id != message.id)
+        .filter(|entry| !entry.is_draft && deleted.as_ref() != Some(&entry.folder_id))
         .collect();
     earlier.sort_by_key(|entry| entry.received);
     let skipped = earlier.len().saturating_sub(THREAD_LIMIT);
@@ -142,7 +180,7 @@ pub fn agent_context(conversation_id: &str, message_id: &str) -> Option<MessageC
         .iter()
         .map(|entry| ThreadMessage {
             sender: person(&entry.from),
-            text: text_of(&store, entry).0,
+            text: entry.preview.clone(),
             time: local_time(entry.received),
         })
         .collect();
@@ -267,6 +305,16 @@ pub fn read(message_id: &str) -> Result<MailText, SourceError> {
 mod mail_share_tests {
     use super::*;
 
+    #[test]
+    fn mail_html_keeps_its_lines_and_list_items() {
+        assert_eq!(
+            html_text(
+                "<p>Hi all,<br>Here is the plan:</p><ol><li>Freeze</li><li>Tag <b>it</b></li></ol>See you<div>Thanks</div>"
+            ),
+            "Hi all,\nHere is the plan:\n\n- Freeze\n- Tag it\nSee you\nThanks"
+        );
+    }
+
     /// One test: the share is a process global.
     #[test]
     fn agents_get_a_mail_with_its_thread_and_mcp_reads_only_when_allowed() {
@@ -288,7 +336,14 @@ mod mail_share_tests {
         let context = agent_context(&conversation_id(&row.key), &row.latest_id).unwrap();
         assert!(context.message.starts_with("Subject: "));
         // The earlier mails of the conversation, from every folder (a reply sent is too).
-        let earlier = store.conversation(&row.key).unwrap().len() - 1;
+        let deleted = store.folder_id(WellKnownFolder::Deleted).unwrap();
+        let earlier = store
+            .conversation(&row.key)
+            .unwrap()
+            .iter()
+            .filter(|entry| !entry.is_draft && deleted.as_ref() != Some(&entry.folder_id))
+            .count()
+            - 1;
         assert_eq!(context.thread.len(), earlier);
         assert!(earlier >= row.count as usize - 1);
         assert!(
