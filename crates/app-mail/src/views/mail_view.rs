@@ -15,10 +15,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use mail::compose::ComposeKind;
+
+use super::mail_compose::MailCompose;
 use super::mail_folders::folder_pane;
 use super::mail_list::{LIST_WIDTH, loading_row, row_element};
 use super::mail_reading::{
-    MessageCard, empty_reading_pane, message_card, notice_bar, thread_header, thread_toolbar,
+    MessageCard, empty_reading_pane, message_card, notice_bar, reply_bar, thread_header,
+    thread_toolbar,
 };
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -54,6 +58,8 @@ pub struct MailView {
     list_scroll: UniformListScrollHandle,
     reading_scroll: ScrollHandle,
     focus: FocusHandle,
+    /// The editor of the draft open in the Mail state, made when it opens.
+    compose: Option<(String, Entity<MailCompose>)>,
     _observation: Option<Subscription>,
 }
 
@@ -68,6 +74,7 @@ impl MailView {
             list_scroll: UniformListScrollHandle::new(),
             reading_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            compose: None,
             _observation: None,
         }
     }
@@ -147,6 +154,8 @@ impl MailView {
         let empty = rows == 0;
         let loading = empty && (mail.list_end() == ListEnd::Loading || mail.syncing_folder());
         let banner = status_banner(mail_entity, mail.status());
+        let sending = sending_banner(mail_entity, cx);
+        let can_compose = mail.can_compose();
         let syncing = mail.syncing_folder();
         let filter = {
             let mail = mail_entity.clone();
@@ -192,6 +201,22 @@ impl MailView {
                     )
                     .when(syncing, |header| {
                         header.child(icon(IconName::RefreshCw, 14., theme::text_faint()))
+                    })
+                    .when(can_compose, |header| {
+                        let mail = mail_entity.clone();
+                        header.child(
+                            Button::new("mail-new")
+                                .small()
+                                .primary()
+                                .icon(IconName::SquarePen)
+                                .label(tr("mail.compose.new"))
+                                .tooltip(tr("mail.compose.new_hint"))
+                                .on_click(move |_, _, cx| {
+                                    mail.update(cx, |mail, cx| {
+                                        mail.start_compose(ComposeKind::New, None, cx)
+                                    })
+                                }),
+                        )
                     }),
             )
             .child(
@@ -216,7 +241,8 @@ impl MailView {
                             .on_click(filter(true)),
                     ),
             )
-            .children(banner);
+            .children(banner)
+            .children(sending);
         let body = if empty {
             v_flex()
                 .debug_selector(|| "mail/list/empty".into())
@@ -273,9 +299,36 @@ impl MailView {
             .flex_1()
             .min_w_0()
             .h_full();
+        let compose = mail.compose().map(|compose| {
+            (
+                compose.popped,
+                compose.draft.conv_key.clone(),
+                self.compose.as_ref().map(|(_, view)| view.clone()),
+            )
+        });
+        if let Some((true, _, Some(editor))) = compose {
+            // A popped-out draft fills the reading pane.
+            return pane
+                .when(layout == MailLayout::Narrow, |pane| {
+                    pane.child(back_button(mail_entity, true))
+                })
+                .child(
+                    v_flex()
+                        .id("mail-compose-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .p(px(12.))
+                        .child(editor)
+                        .overflow_y_scrollbar(),
+                );
+        }
         if mail.selected().is_none() || mail.thread().is_empty() {
             return pane.child(empty_reading_pane());
         }
+        let inline = compose.and_then(|(_, conv_key, editor)| {
+            let here = conv_key.as_deref() == mail.thread().first().map(|m| m.conv_key.as_str());
+            editor.filter(|_| here)
+        });
         let directory = &self.state.read(cx).directory;
         let cards: Vec<AnyElement> = mail
             .thread()
@@ -297,22 +350,18 @@ impl MailView {
             })
             .collect();
         let toolbar = thread_toolbar(mail_entity, cx);
+        let replies = reply_bar(mail_entity, inline.is_some(), cx);
         pane.when(layout == MailLayout::Narrow, |pane| {
-            pane.child(
-                h_flex().px(px(8.)).pt(px(8.)).child(
-                    Button::new("mail-back")
-                        .small()
-                        .ghost()
-                        .icon(IconName::ArrowLeft)
-                        .label(tr("mail.back"))
-                        .on_click({
-                            let mail = mail_entity.clone();
-                            move |_, _, cx| mail.update(cx, |mail, cx| mail.clear_selection(cx))
-                        }),
-                ),
-            )
+            pane.child(back_button(mail_entity, false))
         })
-        .children(toolbar)
+        .child(
+            h_flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .children(replies)
+                .children(toolbar),
+        )
         .child(
             v_flex()
                 .id("mail-reading-scroll")
@@ -323,16 +372,41 @@ impl MailView {
                 .track_scroll(&self.reading_scroll)
                 .child(thread_header(mail.thread()))
                 .children(cards)
+                .children(inline.map(|editor| div().px(px(12.)).child(editor)))
                 .overflow_y_scrollbar(),
         )
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mail) = self.mail.clone() else {
             return;
         };
+        // Keys typed into a field (the editor, a recipient) are the field's.
+        if !self.focus.is_focused(window) {
+            return;
+        }
         let modifiers = &event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        // Outlook's own keys: N new mail, R reply, Shift+R reply all, Shift+F forward.
+        let answer = match (event.keystroke.key.as_str(), modifiers.shift) {
+            ("n", false) => Some(ComposeKind::New),
+            ("r", false) => Some(ComposeKind::Reply),
+            ("r", true) => Some(ComposeKind::ReplyAll),
+            ("f", true) => Some(ComposeKind::Forward),
+            _ => None,
+        };
+        if let Some(kind) = answer {
+            let source = mail
+                .read(cx)
+                .thread()
+                .first()
+                .map(|message| message.id.clone());
+            if kind == ComposeKind::New || source.is_some() {
+                mail.update(cx, |mail, cx| mail.start_compose(kind, source, cx));
+                cx.stop_propagation();
+            }
             return;
         }
         let forward = match event.keystroke.key.as_str() {
@@ -391,6 +465,91 @@ fn status_banner(mail: &Entity<MailState>, status: MailStatus) -> Option<Div> {
     )
 }
 
+impl MailView {
+    /// Makes or drops the editor as a draft opens or closes in the Mail state.
+    fn sync_compose(
+        &mut self,
+        mail: &Entity<MailState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = mail
+            .read(cx)
+            .compose()
+            .map(|compose| compose.draft.local_id.clone());
+        match (open, &self.compose) {
+            (None, None) => {}
+            (None, Some(_)) => {
+                self.compose = None;
+                // Back to the page, so its keys work again.
+                window.focus(&self.focus, cx);
+            }
+            (Some(open), Some((current, _))) if *current == open => {}
+            (Some(open), _) => {
+                let editor = cx.new(|cx| MailCompose::new(mail.clone(), window, cx));
+                let focusing = editor.clone();
+                cx.defer_in(window, move |_, window, cx| {
+                    focusing.update(cx, |editor, cx| editor.focus_body(window, cx));
+                });
+                self.compose = Some((open, editor));
+                // An answer opens under the conversation: bring it into view.
+                self.reading_scroll.scroll_to_bottom();
+            }
+        }
+    }
+}
+
+fn back_button(mail: &Entity<MailState>, compose: bool) -> Div {
+    let mail = mail.clone();
+    h_flex().px(px(8.)).pt(px(8.)).child(
+        Button::new("mail-back")
+            .small()
+            .ghost()
+            .icon(IconName::ArrowLeft)
+            .label(tr("mail.back"))
+            .on_click(move |_, _, cx| {
+                mail.update(cx, |mail, cx| {
+                    if compose {
+                        mail.close_compose(cx);
+                    } else {
+                        mail.clear_selection(cx);
+                    }
+                })
+            }),
+    )
+}
+
+/// "Sending in 8 s" with Undo, while a mail waits out undo send.
+fn sending_banner(mail: &Entity<MailState>, cx: &App) -> Option<Div> {
+    let seconds = mail.read(cx).sending_in()?;
+    let mail = mail.clone();
+    Some(
+        div()
+            .debug_selector(|| "mail/sending".into())
+            .px(px(12.))
+            .pb(px(8.))
+            .child(
+                notice_bar(
+                    IconName::Send,
+                    app_base::ui_locale::tr_args(
+                        "mail.compose.sending_in",
+                        &std::collections::HashMap::from([(
+                            "seconds".to_owned(),
+                            seconds.to_string(),
+                        )]),
+                    ),
+                )
+                .child(
+                    Button::new("mail-undo-send")
+                        .small()
+                        .outline()
+                        .label(tr("state.label.undo"))
+                        .on_click(move |_, _, cx| mail.update(cx, |mail, cx| mail.undo_send(cx))),
+                ),
+            ),
+    )
+}
+
 impl Render for MailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_width = f32::from(window.viewport_size().width);
@@ -411,11 +570,16 @@ impl Render for MailView {
         let Some(mail_entity) = self.mail.clone() else {
             return page;
         };
+        self.sync_compose(&mail_entity, window, cx);
         if layout == MailLayout::Wide {
             self.folders_open = false;
         }
         let show_folders = layout == MailLayout::Wide || self.folders_open;
-        let selected = mail_entity.read(cx).selected().is_some();
+        let selected = mail_entity.read(cx).selected().is_some()
+            || mail_entity
+                .read(cx)
+                .compose()
+                .is_some_and(|compose| compose.popped);
         let folders = show_folders.then(|| {
             let view = cx.entity().downgrade();
             folder_pane(

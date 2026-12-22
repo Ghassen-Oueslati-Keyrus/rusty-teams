@@ -566,3 +566,56 @@ pub(crate) fn thread_toolbar(mail: &Entity<MailState>, cx: &App) -> Option<Div> 
             .child(move_menu),
     )
 }
+
+/// Reply, Reply all and Forward on the newest message of the open conversation. None in
+/// read-only mode, and none while an answer is open under it.
+pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> Option<Div> {
+    let state = mail.read(cx);
+    if !state.can_compose() || answering {
+        return None;
+    }
+    let source = state.thread().first()?.id.clone();
+    let answer = |kind: mail::compose::ComposeKind| {
+        let (mail, source) = (mail.clone(), source.clone());
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            mail.update(cx, |mail, cx| {
+                mail.start_compose(kind, Some(source.clone()), cx)
+            })
+        }
+    };
+    Some(
+        h_flex()
+            .debug_selector(|| "mail/reading/replies".into())
+            .flex_none()
+            .gap(px(2.))
+            .px(px(12.))
+            .pt(px(8.))
+            .child(
+                Button::new("mail-reply")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Reply)
+                    .label(tr("mail.compose.reply"))
+                    .tooltip(tr("mail.compose.reply_hint"))
+                    .on_click(answer(mail::compose::ComposeKind::Reply)),
+            )
+            .child(
+                Button::new("mail-reply-all")
+                    .small()
+                    .ghost()
+                    .icon(IconName::ReplyAll)
+                    .label(tr("mail.compose.reply_all"))
+                    .tooltip(tr("mail.compose.reply_all_hint"))
+                    .on_click(answer(mail::compose::ComposeKind::ReplyAll)),
+            )
+            .child(
+                Button::new("mail-forward")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Forward)
+                    .label(tr("mail.compose.forward"))
+                    .tooltip(tr("mail.compose.forward_hint"))
+                    .on_click(answer(mail::compose::ComposeKind::Forward)),
+            ),
+    )
+}

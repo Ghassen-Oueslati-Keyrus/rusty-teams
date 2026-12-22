@@ -25,4 +25,6 @@ chrono.workspace = true
 gpui-kit.workspace = true
 graph.workspace = true
 mail = { path = "../mail" }
+serde_json.workspace = true
+teams-core.workspace = true
 url.workspace = true

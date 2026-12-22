@@ -557,7 +557,9 @@ dependencies = [
  "gpui-kit",
  "graph",
  "mail",
+ "serde_json",
  "store",
+ "teams-core",
  "url",
 ]
 

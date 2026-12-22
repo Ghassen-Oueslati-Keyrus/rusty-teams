@@ -902,6 +902,19 @@ impl MailState {
         if self.selected.as_deref() == Some(key.as_str()) {
             return;
         }
+        // An answer being written under another conversation closes; it stays a draft.
+        let inline_elsewhere = self.compose().is_some_and(|compose| {
+            !compose.popped && compose.draft.conv_key.as_deref() != Some(key.as_str())
+        });
+        if inline_elsewhere {
+            self.close_compose(cx);
+        }
+        // Like Outlook, a conversation shows the answer kept for it.
+        if let Some(draft) = self.draft_for(&key).map(str::to_owned)
+            && self.compose().is_none()
+        {
+            self.open_draft(draft, cx);
+        }
         self.selected = Some(key);
         self.thread.clear();
         self.expanded.clear();

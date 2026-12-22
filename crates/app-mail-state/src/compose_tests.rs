@@ -225,3 +225,50 @@ fn read_only_mode_writes_no_mail(cx: &mut TestAppContext) {
         assert!(mail.compose().is_none());
     });
 }
+
+#[gpui_kit::test]
+fn new_mail_starts_empty_even_with_a_conversation_open(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let source = newest(&mail, cx);
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::New, Some(source), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let compose = mail.read(cx).compose().expect("a new mail opens");
+        assert_eq!(compose.draft.kind, ComposeKind::New);
+        assert!(compose.draft.subject.is_empty());
+        assert_eq!(compose.draft.recipient_count(), 0);
+        assert!(compose.draft.conv_key.is_none());
+        assert!(compose.popped, "a new mail fills the reading pane");
+    });
+}
+
+#[gpui_kit::test]
+fn an_answer_closes_with_its_conversation_and_comes_back_with_it(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let source = newest(&mail, cx);
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::Reply, Some(source), cx)
+    });
+    write(&mail, "Half a thought", cx);
+    cx.run_until_parked();
+    let other = cx.update(|cx| {
+        mail.read(cx)
+            .rows()
+            .iter()
+            .find(|row| row.key != "demo-conv-rollout")
+            .map(|row| row.key.clone())
+            .unwrap()
+    });
+    mail.update(cx, |mail, cx| mail.select(other, cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(mail.read(cx).compose().is_none()));
+    mail.update(cx, |mail, cx| mail.select("demo-conv-rollout".into(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let compose = mail.read(cx).compose().expect("the answer is back");
+        assert_eq!(compose.draft.body_text, "Half a thought");
+        assert_eq!(compose.draft.kind, ComposeKind::Reply);
+    });
+}

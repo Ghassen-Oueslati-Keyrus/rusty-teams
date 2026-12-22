@@ -31,7 +31,7 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 
 | File | What |
 |---|---|
-| `crates/graph/src/mail.rs` | Graph mail calls: folders, delta pages, older pages, bodies, read/flag/move. Scope `Mail.ReadWrite` only, immutable ids on every request. |
+| `crates/graph/src/mail.rs` | Graph mail calls: folders, delta pages, older pages, bodies, read/flag/move, reply/reply-all/forward and new drafts, draft updates, attachments (upload session above 3 MB, to Outlook hosts only), send. `Mail.ReadWrite` for everything but send, which asks for `Mail.Send`; immutable ids on every request. |
 | `crates/mail/` | Mail data without UI: `mail.sqlite3` with its own migrations, delta sync, the `MailApi` trait and its 3-request limit. Not in the prompt's crate list: it keeps the database and sync testable without GPUI. |
 | `crates/cli/src/mail_access.rs` | Read-only check: Inbox unread count with `Mail.ReadWrite`, a `Mail.Send` token without sending. Prints granted or not, HTTP status and Graph's error code only. |
 | `crates/cli/src/mail_sync.rs` | Read-only sync of the Inbox into a throwaway database. Prints counts and timings only. |
@@ -41,6 +41,11 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/app-state/src/mail_slot.rs` | `AppState::mail_available()`: home org of a work account. The `MailUnread` global: the Inbox count per org for the rail badge, so a change redraws the rail only. |
 | `crates/app/src/mail_shell.rs` | Makes the Mail page the first time the tab shows. Reads the badge count from the last run's `mail.sqlite3` at startup, read-only and off the UI thread; no file, no badge. |
 | `crates/mail/src/actions.rs` | Triage: read, flag and move (Archive, Delete to Deleted Items, any folder). Applied to the cache at once, queued in `pending_actions`, sent in order. |
+| `crates/mail/src/compose.rs` | Who an answer goes to (never me, nobody twice), `RE:`/`FW:`, the HTML sent (text, signature, the quote unchanged), the questions before sending. |
+| `crates/mail/src/drafts.rs`, `migrations/0002_drafts.sql` | Drafts on this device: text, recipients, files, the Outlook draft id, the send state. Settings: signature, undo send. |
+| `crates/mail/src/outbox.rs` | Saves a draft to Outlook (create, then PATCH what changed, then files), sends it once, discards it to Deleted Items. |
+| `crates/app-mail-state/src/compose.rs` | The open draft: autosave, the Outlook copy, undo send, people suggestions. |
+| `crates/app-mail/src/views/mail_compose.rs` | The editor: recipients, subject, formatting, spelling, files, the questions, Send where allowed. |
 | `crates/app/src/mail_wiring_tests.rs` | Fails if Mail is unwired from the rail or the shell, or its parts overlap at some width. |
 | `scripts/fork-mail-bench.py` | Startup, memory, CPU and scroll bench of `--demo` on Xvfb. |
 
@@ -57,7 +62,7 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 - A sync page never undoes a change still queued (`overlay_pending`), and the end-of-round sweep
   keeps messages with queued changes.
 - A move whose outcome is unknown is sent again: with immutable ids a second move to the same
-  folder changes nothing. This is triage only; sending mail is not in this version.
+  folder changes nothing. This is triage only; a send is never repeated (see Writing).
 - Undo is the app's notice (6 s), as in chats. Delete moves to Deleted Items and is not offered
   there: nothing deletes for good.
 - Opening a conversation marks its unread messages read, as Outlook does. Read-only mode changes
@@ -66,6 +71,33 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
   reading pane, Delete moves the open conversation to Deleted Items.
 - Opening a conversation fetches ahead the newest body of the next two; moving on cancels the
   fetches that are no longer next, request included.
+
+## Writing
+
+- Reply, Reply all and Forward sit above the open conversation (R, Shift+R, Shift+F); New mail
+  in the list header (N). An answer opens under the conversation, focus in the text; the button
+  at its top right makes it fill the reading pane. It is not a separate OS window: GPUI windows
+  of this app share one `AppState` and a second window for a draft was not worth the shell
+  changes in v1. A new mail always fills the pane.
+- The editor shows at once. Outlook's draft (`createReply`, `createReplyAll`, `createForward`,
+  or a new message) is made in the background; its recipients and subject replace the guessed
+  ones unless the user already changed them, and its body is the quote, kept as Outlook made
+  it. The text written goes above it as HTML from the chat composer's model.
+- Every change is saved on this device after 0.4 s and to the Outlook draft after 5 s, so a
+  draft survives a crash and shows in Outlook's Drafts. Leaving a conversation closes its answer
+  and keeps it; coming back opens it again. Discard moves the Outlook copy to Deleted Items.
+- Formatting: bold, italic, underline, lists and links, typed as in chats or by Ctrl+B/I/U and
+  the bar. Spelling uses the app's checker. Files by button, paste and drag, 35 MB each at most;
+  over 3 MB they upload in a session.
+- Send shows only when the account has `Mail.Send` (or in `--demo`); otherwise the editor says
+  that the draft is in Outlook's Drafts and links there. Ctrl+Enter sends. Before sending: no
+  recipient stops it; no subject, or text that mentions an attachment when there is none, asks
+  first.
+- Undo send: 10 s by default (0, 5, 10, 20 or 30), with Undo above the list. Quitting inside
+  that time keeps the draft and sends nothing: at the next start it is held as a draft.
+- A send whose outcome is unknown (offline, cut off, timeout) is never sent again: the draft is
+  kept, marked, and the notice says to check Sent Items. Outlook refusing it keeps the draft too.
+- Read-only mode offers none of this.
 
 ## Syncing with upstream
 

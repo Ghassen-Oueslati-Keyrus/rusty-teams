@@ -243,9 +243,10 @@ impl MailState {
         if !self.can_compose() {
             return;
         }
+        // A new mail answers nothing, whatever is open.
         let source = source_id
-            .as_ref()
-            .and_then(|id| self.thread.iter().find(|message| &message.id == id))
+            .filter(|_| kind != ComposeKind::New)
+            .and_then(|id| self.thread.iter().find(|message| message.id == id))
             .cloned();
         if kind != ComposeKind::New && source.is_none() {
             return;
