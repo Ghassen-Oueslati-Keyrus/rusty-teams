@@ -680,6 +680,7 @@ dependencies = [
  "image",
  "keyring",
  "log",
+ "mail",
  "mcp",
  "regex",
  "reqwest 0.13.5",

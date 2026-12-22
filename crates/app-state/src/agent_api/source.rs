@@ -214,6 +214,25 @@ impl TeamsSource for AppSource {
         })
     }
 
+    // fork: mail
+    fn mail_search(&self, query: String, limit: usize) -> SourceFuture<'_, Vec<mcp::MailSummary>> {
+        Box::pin(async move { crate::mail_share::search(&query, limit) })
+    }
+
+    fn mail_recent(
+        &self,
+        folder: Option<String>,
+        unread_only: bool,
+        limit: usize,
+    ) -> SourceFuture<'_, Vec<mcp::MailSummary>> {
+        Box::pin(async move { crate::mail_share::recent(folder.as_deref(), unread_only, limit) })
+    }
+
+    fn mail_read(&self, message_id: String) -> SourceFuture<'_, mcp::MailText> {
+        Box::pin(async move { crate::mail_share::read(&message_id) })
+    }
+    // fork: mail end
+
     fn create_meeting(&self, draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async move {
             let calendar = self.calendar_api()?;

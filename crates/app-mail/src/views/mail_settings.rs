@@ -54,6 +54,7 @@ impl Render for MailSettings {
         let state = self.mail.read(cx);
         let grouped = state.grouped();
         let notify = state.notifies_new_mail();
+        let agents = state.agents_read_mail();
         let undo = state.undo_send_seconds();
         let can_send = state.can_send();
         let mail = self.mail.clone();
@@ -129,6 +130,21 @@ impl Render for MailSettings {
                     let mail = mail.clone();
                     move |_, _, cx| {
                         mail.update(cx, |mail, cx| mail.set_notify_new_mail(!notify, cx))
+                    }
+                }),
+            )
+            .child(
+                toggle_row(
+                    "mail-settings-agents",
+                    tr("mail.settings.agents"),
+                    tr("mail.settings.agents_detail"),
+                    theme::text_muted(),
+                    agents,
+                )
+                .on_click({
+                    let mail = mail.clone();
+                    move |_, _, cx| {
+                        mail.update(cx, |mail, cx| mail.set_agents_read_mail(!agents, cx))
                     }
                 }),
             )

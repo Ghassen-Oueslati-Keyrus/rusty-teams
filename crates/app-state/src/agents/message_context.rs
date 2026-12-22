@@ -54,6 +54,9 @@ pub fn message_line(state: &AppState, conversation_id: &str, message_id: &str) -
 }
 
 pub fn build(state: &AppState, conversation_id: &str, message_id: &str) -> Option<MessageContext> {
+    if crate::mail_share::conv_key(conversation_id).is_some() {
+        return crate::mail_share::agent_context(conversation_id, message_id); // fork: mail
+    }
     let record = state
         .store
         .messages_by_id(conversation_id, &[message_id.to_owned()])

@@ -1144,6 +1144,11 @@ impl AppShell {
         message_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        // fork: mail: an agent run on a mail opens that conversation in Mail.
+        if let Some(conv_key) = state::mail_share::conv_key(conversation_id) {
+            self.open_mail_conversation(conv_key.to_owned(), cx);
+            return true;
+        }
         let state = self.state.read(cx);
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
         let Some(selection) = selection else {

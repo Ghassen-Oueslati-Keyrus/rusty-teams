@@ -69,5 +69,7 @@ change would then conflict with the fork.
 - Not in this version:
   - shared mailboxes, rules, editing categories, a rich signature editor, S/MIME and permanent
     delete;
-  - mail for the MCP server or agents;
+  - mail for the MCP server or agents. The owner reversed this on 22 Dec 2026: agent actions
+    on a mail, and read-only MCP mail tools behind a Mail setting that is off by default (see
+    "Agents and MCP" in `docs/fork-mail.md`);
   - mail notifications for orgs other than the one Mail runs in.

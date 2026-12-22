@@ -113,6 +113,8 @@ pub struct MailState {
     /// Conversations in one row (Outlook's default), or a row per message.
     grouped: bool,
     notify_new_mail: bool,
+    /// The MCP mail tools may read this mailbox (`settings.rs`).
+    agents_read_mail: bool,
     /// When Mail was first opened, until its list shows: logged once, as a time only.
     opened_at: Option<std::time::Instant>,
     _app_observer: Option<Subscription>,
@@ -204,6 +206,7 @@ impl MailState {
             pending_open: None,
             grouped: true,
             notify_new_mail: true,
+            agents_read_mail: false,
             opened_at: Some(std::time::Instant::now()),
             _app_observer: Some(observer),
         };
@@ -1380,3 +1383,12 @@ mod search_tests;
 mod settings_tests;
 #[cfg(test)]
 mod tests;
+
+impl Drop for MailState {
+    /// Agents and the MCP tools stop reading this mailbox with it.
+    fn drop(&mut self) {
+        if let Some(store) = &self.store {
+            state::mail_share::stop_sharing(store);
+        }
+    }
+}

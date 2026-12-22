@@ -1,6 +1,6 @@
-//! Mail's own settings, kept in the mail database: conversation grouping and new-mail
-//! notifications (the signature and undo send are in `compose.rs`). Also the announcement of
-//! new mail to the app's notifications.
+//! Mail's own settings, kept in the mail database: conversation grouping, new-mail
+//! notifications and whether the MCP mail tools may read mail (the signature and undo send are
+//! in `compose.rs`). Also the announcement of new mail to the app's notifications.
 
 use gpui_kit::*;
 use graph::WellKnownFolder;
@@ -10,6 +10,7 @@ use crate::{MailState, error_kind};
 
 const GROUPED_KEY: &str = "grouped";
 const NOTIFY_KEY: &str = "notify_new_mail";
+const AGENTS_KEY: &str = "agents_read_mail";
 /// At most this many notifications for one sync; the rest are in the Inbox count.
 const ANNOUNCED_AT_ONCE: usize = 3;
 
@@ -20,6 +21,21 @@ impl MailState {
 
     pub fn notifies_new_mail(&self) -> bool {
         self.notify_new_mail
+    }
+
+    /// Whether the MCP mail tools may read this mailbox. Off until the user turns it on.
+    pub fn agents_read_mail(&self) -> bool {
+        self.agents_read_mail
+    }
+
+    pub fn set_agents_read_mail(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        if self.agents_read_mail == allowed {
+            return;
+        }
+        self.agents_read_mail = allowed;
+        state::mail_share::set_mcp_allowed(allowed);
+        self.save_setting(AGENTS_KEY, allowed, cx);
+        cx.notify();
     }
 
     pub fn set_grouped(&mut self, grouped: bool, cx: &mut Context<Self>) {
@@ -69,12 +85,16 @@ impl MailState {
             let flag = |key| -> Option<bool> {
                 store.setting(key).ok().flatten().map(|value| value == "1")
             };
-            (flag(GROUPED_KEY), flag(NOTIFY_KEY))
+            (flag(GROUPED_KEY), flag(NOTIFY_KEY), flag(AGENTS_KEY))
         });
         cx.spawn(async move |this, cx| {
-            let (grouped, notify) = reading.await;
+            let (grouped, notify, agents) = reading.await;
             this.update(cx, |this, cx| {
                 this.notify_new_mail = notify.unwrap_or(true);
+                this.agents_read_mail = agents.unwrap_or(false);
+                if let Some(store) = this.store.clone() {
+                    state::mail_share::share(store, this.agents_read_mail);
+                }
                 if let Some(grouped) = grouped
                     && grouped != this.grouped
                 {

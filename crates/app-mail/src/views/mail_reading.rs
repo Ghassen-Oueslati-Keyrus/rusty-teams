@@ -18,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use graph::MailAddress;
 use mail::MessageDetail;
+use state::agents::StartRequest;
 
 use super::mail_files::files_element;
 use super::mail_images::body_image;
@@ -581,7 +582,9 @@ pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> 
     if !state.can_compose() || answering {
         return None;
     }
-    let source = state.thread().first()?.id.clone();
+    let newest = state.thread().first()?;
+    let source = newest.id.clone();
+    let agents = agents_menu(&newest.conv_key, &source, cx);
     let answer = |kind: mail::compose::ComposeKind| {
         let (mail, source) = (mail.clone(), source.clone());
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -623,6 +626,61 @@ pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> 
                     .label(tr("mail.compose.forward"))
                     .tooltip(tr("mail.compose.forward_hint"))
                     .on_click(answer(mail::compose::ComposeKind::Forward)),
-            ),
+            )
+            .children(agents),
+    )
+}
+
+/// The actions of the agents feature on the newest mail, as chats offer them on a message:
+/// the agent gets this mail and the earlier ones of the conversation. None without actions.
+fn agents_menu(conv_key: &str, message_id: &str, cx: &App) -> Option<AnyElement> {
+    let runs = state::agents::runs_handle(cx)?;
+    let settings = runs.read(cx).settings();
+    let conversation_id = state::mail_share::conversation_id(conv_key);
+    let entries: Vec<(String, StartRequest)> = settings
+        .actions
+        .iter()
+        .map(|action| {
+            let agent = settings
+                .agents
+                .iter()
+                .find(|agent| agent.id == action.agent_id)
+                .map(|agent| agent.name.clone())
+                .unwrap_or_default();
+            let label = state::agents::display_action_label(&action.label);
+            let request = StartRequest {
+                action_id: action.id.clone(),
+                conversation_id: conversation_id.clone(),
+                message_id: message_id.to_owned(),
+            };
+            (format!("{label} · {agent}"), request)
+        })
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(
+        Button::new("mail-agents")
+            .small()
+            .ghost()
+            .icon(IconName::Bot)
+            .label(tr("mail.agents"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for (label, request) in &entries {
+                    let request = request.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .icon(IconName::Bot)
+                            .on_click(move |_, _, cx| state::agents::delegate(request.clone(), cx)),
+                    );
+                }
+                menu.separator().item(
+                    PopupMenuItem::new(tr("message_menu.manage_actions"))
+                        .on_click(|_, _, cx| state::agents::open_settings(cx)),
+                )
+            })
+            .into_any_element(),
     )
 }

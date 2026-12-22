@@ -15,12 +15,20 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/app/Cargo.toml` | `mail` and `app-mail` crates. |
 | `crates/app/src/sign_out.rs` | Sign-out also removes `mail.sqlite3` and its `-wal`, `-shm`, `-journal`; a test. |
 | `crates/app/src/main.rs` | `mod mail_shell`, and `mod mail_wiring_tests` under `cfg(test)`. |
-| `crates/app/src/views/shell.rs` | The `OpenMail` action (Ctrl+7). Registers the Ctrl+K Mail hooks; opens a conversation in Mail for them. A `MailSlot` field; Mail covers the conversation and the chat list like Calendar; the page in the main island; focus on open; a chat opened from elsewhere leaves Mail; a test accessor for the sidebar. |
+| `crates/app/src/views/shell.rs` | An agent run on a mail opens that conversation in Mail (from the Agents panel). The `OpenMail` action (Ctrl+7). Registers the Ctrl+K Mail hooks; opens a conversation in Mail for them. A `MailSlot` field; Mail covers the conversation and the chat list like Calendar; the page in the main island; focus on open; a chat opened from elsewhere leaves Mail; a test accessor for the sidebar. |
 | `crates/app/src/crate_layers.rs` | `app-mail` (may use `app-mail-state`) and `app-mail-state`. |
 | `crates/app-sidebar/src/views/sidebar.rs` | `SidebarTab::Mail`: title, saved-view key `mail`, availability, and the arms of each match. |
 | `crates/app-sidebar/src/views/rail.rs` | `with_mail` puts the Mail item under Calendar, with the Inbox unread badge; the rail observes the `MailUnread` global; its test. `rail_items` keeps its signature. |
 | `crates/app-state/src/app_state.rs` | The `mail` slot of `AppState`, like `calendar`. |
-| `crates/app-state/src/lib.rs` | `pub mod mail_slot`. |
+| `crates/app-state/src/lib.rs` | `pub mod mail_slot` and `pub mod mail_share`. |
+| `crates/app-state/Cargo.toml` | The `mail` crate, for `mail_share.rs`. |
+| `crates/app-state/src/agents/message_context.rs` | An agent action on a mail takes its context from `mail_share` (3 lines). |
+| `crates/app-state/src/agents/mcp_bridge.rs` | A mail needs no MCP chat permission: the user chose the action on it (2 lines). |
+| `crates/app-state/src/agent_api/source.rs` | The three mail methods of `TeamsSource`, each one call into `mail_share`. |
+| `crates/mcp/src/source.rs` | `MailSummary`, `MailText`, and three `TeamsSource` methods that default to "not supported". |
+| `crates/mcp/src/tools.rs` | The read-only tools `search_mail`, `recent_mail`, `read_mail` and their parameters, in one block. |
+| `crates/mcp/src/lib.rs` | Exports `MailSummary` and `MailText`. |
+| `crates/mcp/tests/http.rs` | The tool-list test names the three mail tools. |
 | `crates/app-people/src/views/switcher.rs` | The Mail group in Ctrl+K: a field, its search on each query, its rows after Messages, picking and scrolling to one. The rows are in `switcher_mail.rs`. |
 | `crates/app-people/src/views/mod.rs` | `mod switcher_mail`. |
 | `crates/app-notify/src/notify/center.rs` | Declares `center/mail_toast.rs`, observes the `MailArrivals` global, and lets a mail toast's click open Mail (8 lines). |
@@ -292,6 +300,29 @@ Click to list, reply and typing, in the app (`--mail --mail-bulk 0 --runs 5 --id
 
 On the 10k demo the list takes 1.9 s on first open, because the demo writes 10,000 messages
 into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
+
+## Agents and MCP
+
+The owner asked for both on 22 Dec 2026, after Version 1 had left them out.
+
+- **Agent actions on a mail.** The reading pane's answer bar has an Agents menu with the
+  actions set up for chats. It works like the toolbar of a chat message:
+  - The agent gets the newest mail of the open conversation: sender, subject and text. It also
+    gets up to 20 earlier mails of the conversation.
+  - The run shows in the Agents panel, and clicking it opens the conversation in Mail.
+  - The run's conversation id is `fork-mail:<conversation key>`. `mail_share.rs` builds its
+    context and needs no MCP chat permission, because the user chose the action.
+  - Screenshot: `docs/screenshots/fork-mail/agents-menu.png`.
+- **MCP tools.** `search_mail`, `recent_mail` (one folder, Inbox by default) and `read_mail`.
+  - They read the app's own copy of the mailbox, with the body as plain text when it was
+    downloaded.
+  - They work only when Mail settings > **Agents can read mail** is on. It is off by default
+    and kept in the mail database.
+  - They need Mail opened once in the session: Mail opens nothing on its own, so the tools say
+    so otherwise.
+  - No tool sends, moves, flags or deletes mail. `read_mail` does not mark mail read.
+- Mail shares its database with these through `state::mail_share` when the database opens.
+  It stops when Mail closes (sign-out, org switch).
 
 ## Sending without the right to send
 
