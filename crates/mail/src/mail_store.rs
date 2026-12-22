@@ -98,6 +98,27 @@ pub struct SearchRow {
     pub received: i64,
 }
 
+/// A message as the reading pane shows its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageDetail {
+    pub id: String,
+    pub folder_id: String,
+    pub conv_key: String,
+    pub subject: String,
+    pub preview: String,
+    pub from: MailAddress,
+    pub to: Vec<MailAddress>,
+    pub cc: Vec<MailAddress>,
+    /// Milliseconds since the epoch.
+    pub received: i64,
+    pub is_read: bool,
+    pub flagged: bool,
+    pub has_attachments: bool,
+    pub high_importance: bool,
+    pub is_draft: bool,
+    pub web_link: Option<String>,
+}
+
 /// What a page of changes did to the folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Applied {
@@ -125,6 +146,44 @@ fn address_lines(addresses: &[MailAddress]) -> String {
         .map(|address| format!("{}\t{}", address.name, address.address))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn parse_address_lines(text: &str) -> Vec<MailAddress> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, address) = line.split_once('\t')?;
+            Some(MailAddress {
+                name: name.to_owned(),
+                address: address.to_owned(),
+            })
+        })
+        .collect()
+}
+
+const DETAIL_COLUMNS: &str = "id, folder_id, conv_key, subject, preview, sender_name, sender_address,
+    to_list, cc_list, received, is_read, flagged, has_attachments, importance = 2, is_draft, web_link";
+
+fn detail_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageDetail> {
+    Ok(MessageDetail {
+        id: row.get(0)?,
+        folder_id: row.get(1)?,
+        conv_key: row.get(2)?,
+        subject: row.get(3)?,
+        preview: row.get(4)?,
+        from: MailAddress {
+            name: row.get(5)?,
+            address: row.get(6)?,
+        },
+        to: parse_address_lines(&row.get::<_, String>(7)?),
+        cc: parse_address_lines(&row.get::<_, String>(8)?),
+        received: row.get(9)?,
+        is_read: row.get(10)?,
+        flagged: row.get(11)?,
+        has_attachments: row.get(12)?,
+        high_importance: row.get(13)?,
+        is_draft: row.get(14)?,
+        web_link: row.get(15)?,
+    })
 }
 
 fn importance_value(importance: Importance) -> i64 {
@@ -539,6 +598,29 @@ impl MailStore {
             .query_row([message_id], |_| Ok(()))
             .optional()?
             .is_some())
+    }
+
+    pub fn message(&self, message_id: &str) -> Result<Option<MessageDetail>> {
+        Ok(self
+            .lock()
+            .prepare_cached(&format!(
+                "SELECT {DETAIL_COLUMNS} FROM messages WHERE id = ?1"
+            ))?
+            .query_row([message_id], detail_row)
+            .optional()?)
+    }
+
+    /// Every cached message of a conversation, in any folder (a sent reply sits in Sent Items),
+    /// newest first.
+    pub fn conversation(&self, conv_key: &str) -> Result<Vec<MessageDetail>> {
+        Ok(self
+            .lock()
+            .prepare_cached(&format!(
+                "SELECT {DETAIL_COLUMNS} FROM messages WHERE conv_key = ?1
+                 ORDER BY received DESC, id DESC"
+            ))?
+            .query_map([conv_key], detail_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     // ---- bodies ----
@@ -1176,6 +1258,35 @@ pub(crate) mod mail_store_tests {
         let hit = &store.search("pineapple", 10).unwrap()[0];
         assert!(hit.snippet.contains("\u{1}pineapple\u{2}"));
         assert!(store.search("\"", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_conversation_spans_folders_and_keeps_recipients() {
+        let store = store_with_inbox();
+        let mut sent = message("s1", "archive", "c1", at(2, 9));
+        sent.cc = vec![MailAddress {
+            name: "Casey Copy".into(),
+            address: "casey@example.com".into(),
+        }];
+        store
+            .apply_changes(
+                "inbox",
+                &[MailChange::Upsert(message("m1", "inbox", "c1", at(1, 9)))],
+                None,
+            )
+            .unwrap();
+        store
+            .apply_changes("archive", &[MailChange::Upsert(sent)], None)
+            .unwrap();
+        let thread = store.conversation("c1").unwrap();
+        assert_eq!(
+            thread.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["s1", "m1"]
+        );
+        assert_eq!(thread[0].cc[0].name, "Casey Copy");
+        assert_eq!(thread[1].to[0].address, "robin@example.com");
+        assert_eq!(store.message("m1").unwrap().unwrap().from.name, "Sender m1");
+        assert!(store.message("nope").unwrap().is_none());
     }
 
     #[test]
