@@ -57,6 +57,9 @@ use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
+
+#[path = "center/mail_toast.rs"]
+mod mail_toast; // fork: mail
 use crate::org_watch::OrgMessage;
 use crate::own_status;
 use crate::runtime;
@@ -221,6 +224,8 @@ impl NotificationCenter {
         let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
             this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
         });
+        cx.observe_global::<crate::mail_slot::MailArrivals>(|this, cx| this.present_new_mail(cx))
+            .detach(); // fork: mail
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
             // Locale changes the presence title; force a tray sync.
             this.last_tray_presence = None;
@@ -2427,7 +2432,8 @@ impl NotificationCenter {
     }
 
     pub fn activate(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.is_dismissed(id) {
+        if self.is_dismissed(id) || self.activate_mail(id, cx) {
+            // fork: mail (a mail toast opens Mail)
             return;
         }
         if let Some((org, conversation_id)) = self

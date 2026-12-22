@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Otvoriť Agentov"
     open_calendar: "Otvoriť Kalendár"
     open_filter: "Otvoriť filter"
+    open_mail: "Otvoriť poštu" # fork: mail
     open_saved: "Otvoriť Uložené"
     open_the_lobby_list: "Otvoriť zoznam čakárne"
     open_the_share_menu_or_stop_sharing: "Otvoriť ponuku zdieľania alebo zastaviť zdieľanie"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook nemohol hľadať. Tieto výsledky sú z tohto zariadenia."
     nothing: "Nenašla sa žiadna pošta."
     forms: "Môžete zadať aj from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Nastavenia pošty"
+    close: "Zavrieť nastavenia"
+    reading: "Čítanie"
+    grouped: "Zoskupiť podľa konverzácie"
+    grouped_detail: "Zobraziť správy jednej konverzácie v jednom riadku, ako Outlook."
+    notify: "Oznámenia o novej pošte"
+    notify_detail: "Upozorniť, keď do Doručenej pošty príde nová pošta. Nerušiť ich stlmí."
+    writing: "Písanie"
+    undo_send: "Vrátiť odoslanie"
+    undo_off: "Vyp."
+    signature: "Podpis"
+    signature_placeholder: "Zadajte podpis"
+    signature_detail: "Pridá sa pod novú poštu a odpovede. Iba text. Uložený v tomto zariadení."
   compose:
     attach: "Priložiť súbory"
     bcc: "Skrytá kópia"

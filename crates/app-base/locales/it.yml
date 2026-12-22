@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: Apri Agenti
     open_calendar: Apri Calendario
     open_filter: Apri filtro
+    open_mail: "Apri Posta" # fork: mail
     open_saved: Apri Salvati
     open_the_lobby_list: "Apri l'elenco della sala d'attesa"
     open_the_share_menu_or_stop_sharing: Apri il menu di condivisione o interrompi condivisione
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook non ha potuto cercare. Questi risultati vengono da questo dispositivo."
     nothing: "Nessun messaggio trovato."
     forms: "Puoi anche digitare from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Impostazioni Posta"
+    close: "Chiudi impostazioni"
+    reading: "Lettura"
+    grouped: "Raggruppa per conversazione"
+    grouped_detail: "Mostra i messaggi di una conversazione in una riga, come Outlook."
+    notify: "Notifiche per nuova posta"
+    notify_detail: "Avvisa quando arriva nuova posta in Posta in arrivo. Non disturbare le silenzia."
+    writing: "Scrittura"
+    undo_send: "Annulla invio"
+    undo_off: "No"
+    signature: "Firma"
+    signature_placeholder: "Scrivi una firma"
+    signature_detail: "Aggiunta sotto i nuovi messaggi e le risposte. Solo testo. Salvata su questo dispositivo."
   compose:
     attach: "Allega file"
     bcc: "Ccn"

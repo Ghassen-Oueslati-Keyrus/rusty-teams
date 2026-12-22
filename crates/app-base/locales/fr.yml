@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Ouvrir Agents"
     open_calendar: "Ouvrir Calendrier"
     open_filter: "Ouvrir le filtre"
+    open_mail: "Ouvrir Courrier" # fork: mail
     open_saved: "Ouvrir Enregistrés"
     open_the_lobby_list: "Ouvrir la liste de la salle d'attente"
     open_the_share_menu_or_stop_sharing: "Ouvrir le menu de partage ou arrêter le partage"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook n’a pas pu chercher. Ces résultats viennent de cet appareil."
     nothing: "Aucun e-mail trouvé."
     forms: "Vous pouvez aussi taper from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Paramètres de Courrier"
+    close: "Fermer les paramètres"
+    reading: "Lecture"
+    grouped: "Regrouper par conversation"
+    grouped_detail: "Afficher les messages d’une conversation sur une ligne, comme Outlook."
+    notify: "Notifications de nouveaux e-mails"
+    notify_detail: "Prévenir quand un e-mail arrive dans la boîte de réception. Ne pas déranger les coupe."
+    writing: "Rédaction"
+    undo_send: "Annuler l’envoi"
+    undo_off: "Désactivé"
+    signature: "Signature"
+    signature_placeholder: "Tapez une signature"
+    signature_detail: "Ajoutée sous les nouveaux e-mails et les réponses. Texte brut. Gardée sur cet appareil."
   compose:
     attach: "Joindre des fichiers"
     bcc: "Cci"

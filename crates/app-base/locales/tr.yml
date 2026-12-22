@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: Agent'ları aç
     open_calendar: Takvim'i aç
     open_filter: Filtreyi aç
+    open_mail: "Postayı aç" # fork: mail
     open_saved: Kaydedilenler'i aç
     open_the_lobby_list: Lobi listesini aç
     open_the_share_menu_or_stop_sharing: Paylaşım menüsünü aç veya paylaşımı durdur
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook arama yapamadı. Bu sonuçlar bu cihazdan."
     nothing: "Posta bulunamadı."
     forms: "Şunları da yazabilirsiniz: from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Posta ayarları"
+    close: "Ayarları kapat"
+    reading: "Okuma"
+    grouped: "Konuşmaya göre grupla"
+    grouped_detail: "Bir konuşmanın iletilerini Outlook gibi tek satırda göster."
+    notify: "Yeni posta bildirimleri"
+    notify_detail: "Gelen Kutusu'na yeni posta geldiğinde bildir. Rahatsız etmeyin bunları susturur."
+    writing: "Yazma"
+    undo_send: "Göndermeyi geri al"
+    undo_off: "Kapalı"
+    signature: "İmza"
+    signature_placeholder: "Bir imza yazın"
+    signature_detail: "Yeni postaların ve yanıtların altına eklenir. Yalnızca metin. Bu cihazda saklanır."
   compose:
     attach: "Dosya ekle"
     bcc: "Gizli"

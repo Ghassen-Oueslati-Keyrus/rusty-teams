@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Otwórz Agentów"
     open_calendar: "Otwórz Kalendarz"
     open_filter: "Otwórz filtr"
+    open_mail: "Otwórz Pocztę" # fork: mail
     open_saved: "Otwórz Zapisane"
     open_the_lobby_list: "Otwórz listę poczekalni"
     open_the_share_menu_or_stop_sharing: "Otwórz menu udostępniania lub zakończ udostępnianie"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook nie mógł wyszukać. Te wyniki pochodzą z tego urządzenia."
     nothing: "Nie znaleziono poczty."
     forms: "Możesz też wpisać from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Ustawienia poczty"
+    close: "Zamknij ustawienia"
+    reading: "Czytanie"
+    grouped: "Grupuj według konwersacji"
+    grouped_detail: "Pokazuj wiadomości jednej konwersacji w jednym wierszu, jak Outlook."
+    notify: "Powiadomienia o nowej poczcie"
+    notify_detail: "Powiadamiaj o nowej poczcie w Skrzynce odbiorczej. Nie przeszkadzać je wycisza."
+    writing: "Pisanie"
+    undo_send: "Cofnij wysłanie"
+    undo_off: "Wył."
+    signature: "Podpis"
+    signature_placeholder: "Wpisz podpis"
+    signature_detail: "Dodawany pod nowymi wiadomościami i odpowiedziami. Tylko tekst. Zapisany na tym urządzeniu."
   compose:
     attach: "Dołącz pliki"
     bcc: "UDW"

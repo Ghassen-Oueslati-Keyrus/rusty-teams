@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "打开“智能体”"
     open_calendar: "打开“日历”"
     open_filter: "打开筛选器"
+    open_mail: "打开邮件" # fork: mail
     open_saved: "打开“已保存”"
     open_the_lobby_list: "打开大厅列表"
     open_the_share_menu_or_stop_sharing: "打开共享菜单或停止共享"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook 无法搜索。这些结果来自此设备。"
     nothing: "未找到邮件。"
     forms: "也可以输入 from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "邮件设置"
+    close: "关闭设置"
+    reading: "阅读"
+    grouped: "按对话分组"
+    grouped_detail: "像 Outlook 一样把一个对话的邮件显示为一行。"
+    notify: "新邮件通知"
+    notify_detail: "有新邮件到达收件箱时通知。请勿打扰时不通知。"
+    writing: "撰写"
+    undo_send: "撤消发送"
+    undo_off: "关"
+    signature: "签名"
+    signature_placeholder: "输入签名"
+    signature_detail: "添加在新邮件和答复下方。仅文本。保存在此设备上。"
   compose:
     attach: "附加文件"
     bcc: "密送"

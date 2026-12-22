@@ -26,6 +26,7 @@ use super::mail_reading::{
     thread_toolbar,
 };
 use super::mail_search::{empty_hits, filter_bar, hit_row, progress_line};
+use super::mail_settings::{MailSettings, MailSettingsEvent};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -63,6 +64,7 @@ pub struct MailView {
     /// The editor of the draft open in the Mail state, made when it opens.
     compose: Option<(String, Entity<MailCompose>)>,
     search_input: Option<(Entity<InputState>, Subscription)>,
+    settings: Option<(Entity<MailSettings>, Subscription)>,
     /// The hit the arrow keys are on.
     hit_cursor: Option<usize>,
     hits_scroll: UniformListScrollHandle,
@@ -82,6 +84,7 @@ impl MailView {
             focus: cx.focus_handle(),
             compose: None,
             search_input: None,
+            settings: None,
             hit_cursor: None,
             hits_scroll: UniformListScrollHandle::new(),
             _observation: None,
@@ -210,6 +213,25 @@ impl MailView {
         self.search_input = Some((input, subscription));
     }
 
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let Some(mail) = self.mail.clone() else {
+            return;
+        };
+        let settings = cx.new(|cx| MailSettings::new(mail, window, cx));
+        let subscription = cx.subscribe(&settings, |this, _, event, cx| match event {
+            MailSettingsEvent::Close => {
+                this.settings = None;
+                cx.notify();
+            }
+        });
+        self.settings = Some((settings, subscription));
+        cx.notify();
+    }
+
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((input, _)) = &self.search_input {
             input.update(cx, |input, cx| input.focus(window, cx));
@@ -293,6 +315,16 @@ impl MailView {
                     .when(syncing, |header| {
                         header.child(icon(IconName::RefreshCw, 14., theme::text_faint()))
                     })
+                    .child(
+                        Button::new("mail-settings")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Settings)
+                            .tooltip(tr("mail.settings.title"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)),
+                            ),
+                    )
                     .when(can_compose, |header| {
                         let mail = mail_entity.clone();
                         header.child(
@@ -426,6 +458,32 @@ impl MailView {
                 self.compose.as_ref().map(|(_, view)| view.clone()),
             )
         });
+        if let Some((settings, _)) = &self.settings {
+            return pane
+                .when(layout == MailLayout::Narrow, |pane| {
+                    pane.child(
+                        h_flex().px(px(8.)).pt(px(8.)).child(
+                            Button::new("mail-settings-back")
+                                .small()
+                                .ghost()
+                                .icon(IconName::ArrowLeft)
+                                .label(tr("mail.back"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.settings = None;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .id("mail-settings-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .child(settings.clone())
+                        .overflow_y_scrollbar(),
+                );
+        }
         if let Some((true, _, Some(editor))) = compose {
             // A popped-out draft fills the reading pane.
             return pane
@@ -738,7 +796,8 @@ impl Render for MailView {
             self.folders_open = false;
         }
         let show_folders = layout == MailLayout::Wide || self.folders_open;
-        let selected = mail_entity.read(cx).selected().is_some()
+        let selected = self.settings.is_some()
+            || mail_entity.read(cx).selected().is_some()
             || mail_entity
                 .read(cx)
                 .compose()

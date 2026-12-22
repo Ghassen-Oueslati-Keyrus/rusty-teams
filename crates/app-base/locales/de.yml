@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Agents öffnen"
     open_calendar: "Kalender öffnen"
     open_filter: "Filter öffnen"
+    open_mail: "Mail öffnen" # fork: mail
     open_saved: "Gespeichert öffnen"
     open_the_lobby_list: "Warteraumliste öffnen"
     open_the_share_menu_or_stop_sharing: "Freigabemenü öffnen oder Freigabe beenden"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook konnte nicht suchen. Diese Ergebnisse stammen von diesem Gerät."
     nothing: "Keine E-Mails gefunden."
     forms: "Du kannst auch eingeben: from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Mail-Einstellungen"
+    close: "Einstellungen schliessen"
+    reading: "Lesen"
+    grouped: "Nach Unterhaltung gruppieren"
+    grouped_detail: "Nachrichten einer Unterhaltung in einer Zeile zeigen, wie Outlook."
+    notify: "Benachrichtigungen für neue E-Mails"
+    notify_detail: "Benachrichtigen, wenn neue E-Mails im Posteingang ankommen. Nicht stören schaltet sie stumm."
+    writing: "Schreiben"
+    undo_send: "Senden rückgängig machen"
+    undo_off: "Aus"
+    signature: "Signatur"
+    signature_placeholder: "Signatur eingeben"
+    signature_detail: "Unter neuen E-Mails und Antworten. Nur Text. Auf diesem Gerät gespeichert."
   compose:
     attach: "Dateien anfügen"
     bcc: "Bcc"

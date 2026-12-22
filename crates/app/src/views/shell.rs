@@ -33,9 +33,9 @@ use super::shortcuts::{
     ClearChatFilters, DeclineCall, FilterMeetingChats, FilterMutedChats, FilterNonMeetingChats,
     FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest,
     NextConversation, OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab,
-    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat,
-    PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall,
-    ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
+    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenMail, OpenSaved, OpenSettings,
+    PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall,
+    StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
     push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
@@ -1822,6 +1822,14 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_agents(cx));
+            }))
+            // fork: mail
+            .on_action(cx.listener(|this, _: &OpenMail, window, cx| {
+                this.close_lightbox(window, cx);
+                if this.state.read(cx).mail_available() {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.open_tab(SidebarTab::Mail, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenChatsTab, window, cx| {
                 this.close_lightbox(window, cx);

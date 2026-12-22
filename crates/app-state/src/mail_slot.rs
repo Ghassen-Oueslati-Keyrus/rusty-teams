@@ -92,3 +92,38 @@ pub fn open_mail_from_switcher(app: EntityId, hit: MailSwitchHit, cx: &mut App) 
         open(hit, cx);
     }
 }
+
+/// New mail to notify about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMail {
+    pub conv_key: String,
+    pub sender: String,
+    pub subject: String,
+    pub preview: String,
+}
+
+/// New mail waiting for the notification center, by org.
+#[derive(Default)]
+pub struct MailArrivals(Vec<(EntityId, NewMail)>);
+
+impl Global for MailArrivals {}
+
+pub fn announce_new_mail(app: EntityId, mail: Vec<NewMail>, cx: &mut App) {
+    cx.default_global::<MailArrivals>()
+        .0
+        .extend(mail.into_iter().map(|mail| (app, mail)));
+}
+
+/// Takes what waits; the notification center calls this when the global changes.
+pub fn take_new_mail(cx: &mut App) -> Vec<(EntityId, NewMail)> {
+    if cx
+        .try_global::<MailArrivals>()
+        .is_none_or(|arrivals| arrivals.0.is_empty())
+    {
+        return Vec::new();
+    }
+    std::mem::take(&mut cx.global_mut::<MailArrivals>().0)
+}
+
+/// Mail toasts carry the conversation under this prefix, so a click opens Mail.
+pub const MAIL_TOAST_PREFIX: &str = "fork-mail:";

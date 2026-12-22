@@ -8,6 +8,7 @@ pub mod body;
 pub mod compose;
 pub mod files;
 pub mod search;
+pub mod settings;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -109,6 +110,9 @@ pub struct MailState {
     search: search::SearchSlot,
     /// A conversation asked for before the database opened.
     pending_open: Option<String>,
+    /// Conversations in one row (Outlook's default), or a row per message.
+    grouped: bool,
+    notify_new_mail: bool,
     _app_observer: Option<Subscription>,
 }
 
@@ -196,6 +200,8 @@ impl MailState {
             files: Default::default(),
             search: Default::default(),
             pending_open: None,
+            grouped: true,
+            notify_new_mail: true,
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -300,6 +306,7 @@ impl MailState {
                     this.status = MailStatus::Ready;
                     this.set_folders(folders, cx);
                     this.open_compose(cx);
+                    this.load_settings(cx);
                     this.poll_now(cx);
                     if let Some(key) = this.pending_open.take() {
                         this.select(key, cx);
@@ -452,6 +459,9 @@ impl MailState {
                             outcome.swept,
                             if outcome.restarted { ", restarted" } else { "" }
                         );
+                        if this.well_known_id(WellKnownFolder::Inbox).as_ref() == Some(&folder) {
+                            this.announce_new_mail(outcome.new_unread, cx);
+                        }
                         this.synced_this_session.insert(folder);
                         this.status = MailStatus::Ready;
                     }
@@ -567,8 +577,11 @@ impl MailState {
         let limit = self.rows.len().max(LIST_PAGE);
         let generation = self.list_generation;
         let unread_only = self.unread_only;
+        let grouped = self.grouped;
         let reading =
-            cx.background_spawn(async move { store.list(&folder, None, limit, unread_only, true) });
+            cx.background_spawn(
+                async move { store.list(&folder, None, limit, unread_only, grouped) },
+            );
         cx.spawn(async move |this, cx| {
             let rows = reading.await;
             this.update(cx, |this, cx| {
@@ -619,10 +632,12 @@ impl MailState {
         let cursor = self.rows.last().map(ListRow::cursor);
         let generation = self.list_generation;
         let unread_only = self.unread_only;
+        let grouped = self.grouped;
         let api = self.api.clone().filter(|_| !unread_only);
         let loading = self.run(
             async move {
-                let local = store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, true)?;
+                let local =
+                    store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, grouped)?;
                 if local.len() >= LIST_PAGE {
                     return mail::Result::Ok((local, true));
                 }
@@ -633,7 +648,7 @@ impl MailState {
                     return Ok((local, false));
                 }
                 let came = mail::load_older(&*api, &store, &folder, Utc::now()).await?;
-                let rows = store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, true)?;
+                let rows = store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, grouped)?;
                 Ok((rows, came > 0))
             },
             cx,
@@ -749,7 +764,14 @@ impl MailState {
             return;
         };
         let key = key.to_owned();
-        let finding = cx.background_spawn(async move { store.conversation_ids(&folder, &key) });
+        let grouped = self.grouped;
+        let finding = cx.background_spawn(async move {
+            if grouped {
+                store.conversation_ids(&folder, &key)
+            } else {
+                Ok(vec![key])
+            }
+        });
         cx.spawn(async move |this, cx| {
             let Ok(ids) = finding.await else {
                 return;
@@ -1074,9 +1096,17 @@ impl MailState {
             // A search hit in Deleted Items or Junk opens like any other.
             .filter(|_| !self.search_active())
             .collect();
+        let grouped = self.grouped;
         let reading = cx.background_spawn({
             let key = key.clone();
-            async move { store.conversation(&key) }
+            async move {
+                // One message per row: the row's message, else (from Ctrl+K or a
+                // notification) its conversation.
+                match store.message(&key) {
+                    Ok(Some(message)) if !grouped => Ok(vec![message]),
+                    _ => store.conversation(&key),
+                }
+            }
         });
         cx.spawn(async move |this, cx| {
             let thread = reading.await;
@@ -1309,5 +1339,7 @@ mod compose_tests;
 mod files_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod tests;

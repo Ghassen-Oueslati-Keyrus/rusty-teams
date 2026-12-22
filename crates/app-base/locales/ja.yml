@@ -1409,6 +1409,7 @@ shortcuts:
     open_agents: "エージェントを開く"
     open_calendar: "予定表を開く"
     open_filter: "フィルターを開く"
+    open_mail: "メールを開く" # fork: mail
     open_saved: "保存済みを開く"
     open_the_lobby_list: "ロビーの一覧を開く"
     open_the_share_menu_or_stop_sharing: "共有メニューを開く、または共有を停止"
@@ -2710,6 +2711,20 @@ mail:
     outlook_failed: "Outlook で検索できませんでした。これはこのデバイスの結果です。"
     nothing: "メールが見つかりません。"
     forms: "次のように入力することもできます: from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "メールの設定"
+    close: "設定を閉じる"
+    reading: "閲覧"
+    grouped: "スレッドでまとめる"
+    grouped_detail: "1 つのスレッドのメッセージを Outlook と同じく 1 行で表示します。"
+    notify: "新着メールの通知"
+    notify_detail: "受信トレイに新しいメールが届いたら通知します。応答不可では通知しません。"
+    writing: "作成"
+    undo_send: "送信の取り消し"
+    undo_off: "オフ"
+    signature: "署名"
+    signature_placeholder: "署名を入力"
+    signature_detail: "新規メールと返信の下に追加されます。テキストのみ。このデバイスに保存されます。"
   compose:
     attach: "ファイルを添付"
     bcc: "BCC"

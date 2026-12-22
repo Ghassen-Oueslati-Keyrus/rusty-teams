@@ -46,6 +46,7 @@ actions!(
         OpenCalendar,
         OpenCallsTab,
         OpenAgents,
+        OpenMail, // fork: mail
         OpenChatFilter,
         PopOutSelectedChat,
         FindInChat,
@@ -179,6 +180,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-shift-4", Some("cmd-shift-4"), OpenCalendar),
     shortcut!(Navigation, GlobalOverTextFields, "Show Calls", "ctrl-5", Some("cmd-5"), OpenCallsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Mail", "ctrl-7", Some("cmd-7"), OpenMail), // fork: mail
     shortcut!(Navigation, GlobalOverTextFields, "Previous chat or channel", "alt-up", None, PreviousConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Next chat or channel", "alt-down", None, NextConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to previous unread conversation", "ctrl-alt-up", None, PreviousUnreadConversation),

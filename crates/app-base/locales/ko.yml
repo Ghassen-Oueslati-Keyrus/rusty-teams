@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "에이전트 열기"
     open_calendar: "일정 열기"
     open_filter: "필터 열기"
+    open_mail: "메일 열기" # fork: mail
     open_saved: "저장된 항목 열기"
     open_the_lobby_list: "대기실 목록 열기"
     open_the_share_menu_or_stop_sharing: "공유 콘텐츠 트레이 설정/해제"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook에서 검색할 수 없습니다. 이 디바이스의 결과입니다."
     nothing: "메일이 없습니다."
     forms: "다음처럼 입력할 수도 있습니다: from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "메일 설정"
+    close: "설정 닫기"
+    reading: "읽기"
+    grouped: "대화별로 그룹화"
+    grouped_detail: "Outlook처럼 한 대화의 메시지를 한 줄에 표시합니다."
+    notify: "새 메일 알림"
+    notify_detail: "받은 편지함에 새 메일이 오면 알립니다. 방해 금지 중에는 알리지 않습니다."
+    writing: "작성"
+    undo_send: "보내기 취소"
+    undo_off: "끄기"
+    signature: "서명"
+    signature_placeholder: "서명 입력"
+    signature_detail: "새 메일과 회신 아래에 추가됩니다. 텍스트만. 이 디바이스에 저장됩니다."
   compose:
     attach: "파일 첨부"
     bcc: "숨은 참조"

@@ -966,6 +966,7 @@ impl MailState {
     pub fn set_undo_send_seconds(&mut self, seconds: u32, cx: &mut Context<Self>) {
         self.compose.undo_send = Some(seconds);
         self.write_setting(UNDO_SEND_KEY, seconds.to_string(), cx);
+        cx.notify();
     }
 
     fn write_setting(&mut self, key: &'static str, value: String, cx: &mut Context<Self>) {

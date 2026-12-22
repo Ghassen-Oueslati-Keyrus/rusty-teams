@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Open Agents"
     open_calendar: "Open Calendar"
     open_filter: "Open filter"
+    open_mail: "Open Mail" # fork: mail
     open_saved: "Open Saved"
     open_the_lobby_list: "Open the lobby list"
     open_the_share_menu_or_stop_sharing: "Open the share menu or stop sharing"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook could not search. These results are from this device."
     nothing: "No mail found."
     forms: "You can also type from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Mail settings"
+    close: "Close settings"
+    reading: "Reading"
+    grouped: "Group by conversation"
+    grouped_detail: "Show messages of one conversation in one row, as Outlook does."
+    notify: "New mail notifications"
+    notify_detail: "Notify when new mail reaches the Inbox. Do not disturb mutes them."
+    writing: "Writing"
+    undo_send: "Undo send"
+    undo_off: "Off"
+    signature: "Signature"
+    signature_placeholder: "Type a signature"
+    signature_detail: "Added under new mail and answers. Plain text only. Kept on this device."
   compose:
     attach: "Attach files"
     bcc: "Bcc"

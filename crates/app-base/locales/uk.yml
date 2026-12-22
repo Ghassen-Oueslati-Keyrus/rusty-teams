@@ -1474,6 +1474,7 @@ shortcuts:
     open_agents: "Відкрити «Агенти»"
     open_calendar: "Відкрити «Календар»"
     open_filter: "Відкрити фільтр"
+    open_mail: "Відкрити пошту" # fork: mail
     open_saved: "Відкрити «Збережені»"
     open_the_lobby_list: "Відкрити список фойє"
     open_the_share_menu_or_stop_sharing: "Відкрити меню демонстрації або зупинити демонстрацію"
@@ -2855,6 +2856,20 @@ mail:
     outlook_failed: "Outlook не зміг виконати пошук. Ці результати з цього пристрою."
     nothing: "Пошту не знайдено."
     forms: "Також можна ввести from: to: subject: is:unread is:flagged has:attachment after:2026-01-31 before:2026-01-31 in:"
+  settings:
+    title: "Налаштування пошти"
+    close: "Закрити налаштування"
+    reading: "Читання"
+    grouped: "Групувати за розмовою"
+    grouped_detail: "Показувати листи однієї розмови в одному рядку, як Outlook."
+    notify: "Сповіщення про нову пошту"
+    notify_detail: "Сповіщати, коли до Вхідних надходить нова пошта. Режим «Не турбувати» їх вимикає."
+    writing: "Написання"
+    undo_send: "Скасувати надсилання"
+    undo_off: "Вимк."
+    signature: "Підпис"
+    signature_placeholder: "Введіть підпис"
+    signature_detail: "Додається під новими листами й відповідями. Лише текст. Зберігається на цьому пристрої."
   compose:
     attach: "Вкласти файли"
     bcc: "Прихована копія"
