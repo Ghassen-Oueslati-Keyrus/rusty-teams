@@ -55,6 +55,7 @@ log = "0.4"
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
+mail = { path = "../mail" } # fork: mail
 teams-core.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
