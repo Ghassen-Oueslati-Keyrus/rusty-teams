@@ -85,6 +85,20 @@ fn mail_limits() {
             (thread, prepare(&body))
         }),
     );
+    // Click on Mail with a cached database: open the file, read the folders, the first page.
+    let path = directory.path().join("mail.sqlite3");
+    report(
+        "open the cached database, folders, first page",
+        timed(9, || {
+            let store = MailStore::open(&path).unwrap();
+            let folders = store.folders().unwrap();
+            let inbox = store.folder_id(WellKnownFolder::Inbox).unwrap().unwrap();
+            (
+                folders,
+                store.list(&inbox, None, LIST_PAGE, false, true).unwrap(),
+            )
+        }),
+    );
     let heavy = heavy_body();
     println!("heavy body: {} KB", heavy.content.len() / 1024);
     report(

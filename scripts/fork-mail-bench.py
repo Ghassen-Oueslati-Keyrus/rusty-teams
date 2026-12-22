@@ -21,6 +21,10 @@ CPU is the cost of that scene under software rendering. Compare it only with the
   Mail, waits for the list, and reports the RSS added, the longest prepaint-to-paint while it
   opens, while scrolling the message list for 5 s, and while opening 5 messages one by one.
   Before Mail opens the bulk setting does nothing, so the other numbers stay comparable.
+  Also: the time from the click to the list (the app logs it once, in ms), and the longest
+  frame while pressing R and typing 40 characters in the reply, against the same typing in the
+  chat composer before Mail opens. `--mail-bulk 0` measures the list time on the small demo
+  mailbox instead of 10,000 messages.
 
 A first warm-up run is discarded. Prints the median and the range of the other runs.
 Absolute times are those of software rendering; compare numbers taken with the same method.
@@ -103,7 +107,52 @@ def click(display, x, y):
     subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], env=environment, check=False)
 
 
-def mail_measures(app, display, frame_log, memory_before):
+TYPED = "the quick brown fox jumps over the lazy"
+
+
+def type_text(display, text):
+    environment = dict(os.environ, DISPLAY=display)
+    environment.pop("WAYLAND_DISPLAY", None)
+    subprocess.run(["xdotool", "type", "--delay", "60", text], env=environment, check=False)
+
+
+def key(display, name):
+    environment = dict(os.environ, DISPLAY=display)
+    environment.pop("WAYLAND_DISPLAY", None)
+    subprocess.run(["xdotool", "key", name], env=environment, check=False)
+
+
+def chat_typing(display, frame_log):
+    before = len(frame_lines(frame_log))
+    click(display, 450, 740)  # the chat composer
+    time.sleep(0.5)
+    type_text(display, TYPED)
+    time.sleep(0.5)
+    _, paint = worst(frame_lines(frame_log)[before:])
+    key(display, "ctrl+a")
+    key(display, "BackSpace")
+    return paint
+
+
+def list_ready_ms(home):
+    """From the app's diagnostics log, which `RUSTY_TEAMS_DEBUG_LOG=1` turns on."""
+    found = [
+        os.path.join(folder, name)
+        for folder, _, names in os.walk(home)
+        for name in names
+        if name == "diagnostics.log"
+    ]
+    if not found:
+        return None
+    with open(found[0], errors="replace") as log:
+        for line in log:
+            # Only this line is read: it carries a time and nothing else.
+            if "mail: list ready" in line:
+                return float(line.split("list ready ")[1].split(" ms")[0])
+    return None
+
+
+def mail_measures(app, display, frame_log, memory_before, home):
     before = len(frame_lines(frame_log))
     click(display, 29, 322)  # Mail in the rail
     time.sleep(8)  # the bulk demo mailbox is built off the UI thread
@@ -118,7 +167,15 @@ def mail_measures(app, display, frame_log, memory_before):
         click(display, 450, 220 + row * 76)
         time.sleep(0.8)
     _, read_paint = worst(frame_lines(frame_log)[before:])
+    before = len(frame_lines(frame_log))
+    key(display, "r")  # reply to the open message
+    time.sleep(0.3)
+    type_text(display, TYPED)
+    time.sleep(0.5)
+    _, reply_paint = worst(frame_lines(frame_log)[before:])
     return {
+        "mail_list_ready_ms": list_ready_ms(home),
+        "mail_reply_typing_max_paint_ms": reply_paint,
         "mail_added_rss_mb": round((memory["rss"] - memory_before["rss"]) / 1024, 1),
         "mail_open_max_paint_ms": open_paint,
         "mail_scroll_max_paint_ms": scroll_paint,
@@ -126,7 +183,7 @@ def mail_measures(app, display, frame_log, memory_before):
     }
 
 
-def one_run(binary, idle, display, mail=False):
+def one_run(binary, idle, display, mail=False, bulk=10000):
     home = tempfile.mkdtemp(prefix="fork-mail-bench-")
     frame_log = os.path.join(home, "frames.log")
     environment = dict(os.environ)
@@ -141,7 +198,8 @@ def one_run(binary, idle, display, mail=False):
         XDG_CACHE_HOME=os.path.join(home, "cache"),
     )
     if mail:
-        environment["RUSTY_TEAMS_MAIL_DEMO_BULK"] = "10000"
+        environment["RUSTY_TEAMS_MAIL_DEMO_BULK"] = str(bulk)
+        environment["RUSTY_TEAMS_DEBUG_LOG"] = "1"
     errors = open(os.path.join(home, "stderr.log"), "w")
     started = time.monotonic()
     app = subprocess.Popen(
@@ -175,7 +233,10 @@ def one_run(binary, idle, display, mail=False):
         scroll(display, 230, 500, 5)  # chat list
         time.sleep(1.2)
         scroll_gap, scroll_paint = worst(frame_lines(frame_log)[before:])
-        extra = mail_measures(app, display, frame_log, memory) if mail else {}
+        extra = {}
+        if mail:
+            extra["chat_typing_max_paint_ms"] = chat_typing(display, frame_log)
+            extra.update(mail_measures(app, display, frame_log, memory, home))
         return {
             **extra,
             "scroll_longest_gap_ms": scroll_gap,
@@ -210,6 +271,7 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--idle", type=float, default=30.0)
     parser.add_argument("--mail", action="store_true")
+    parser.add_argument("--mail-bulk", type=int, default=10000)
     parser.add_argument("--out")
     arguments = parser.parse_args()
 
@@ -224,7 +286,7 @@ def main():
         time.sleep(1)
         one_run(arguments.bin, 5, display)
         runs = [
-            one_run(arguments.bin, arguments.idle, display, arguments.mail)
+            one_run(arguments.bin, arguments.idle, display, arguments.mail, arguments.mail_bulk)
             for _ in range(arguments.runs)
         ]
     finally:

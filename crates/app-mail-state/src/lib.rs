@@ -113,6 +113,8 @@ pub struct MailState {
     /// Conversations in one row (Outlook's default), or a row per message.
     grouped: bool,
     notify_new_mail: bool,
+    /// When Mail was first opened, until its list shows: logged once, as a time only.
+    opened_at: Option<std::time::Instant>,
     _app_observer: Option<Subscription>,
 }
 
@@ -202,6 +204,7 @@ impl MailState {
             pending_open: None,
             grouped: true,
             notify_new_mail: true,
+            opened_at: Some(std::time::Instant::now()),
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -611,6 +614,14 @@ impl MailState {
                 match rows {
                     Ok(rows) => {
                         let full = rows.len() >= limit;
+                        if !rows.is_empty()
+                            && let Some(at) = this.opened_at.take()
+                        {
+                            log::info!(
+                                "mail: list ready {:.1} ms after Mail opened",
+                                at.elapsed().as_secs_f64() * 1000.
+                            );
+                        }
                         this.rows = rows;
                         this.list_end = if full {
                             ListEnd::More

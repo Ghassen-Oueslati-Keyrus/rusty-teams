@@ -264,7 +264,21 @@ The work behind list and reading, off the UI thread, over 10,000 messages
 | Heavy message 150 ms (255 KB newsletter, 120 pictures, 360 links) | 10.6 ms |
 | Search over 10k 50 ms (debug build, `search_over_ten_thousand`) | 0.06 to 3.77 ms |
 
+| Click on Mail to cached list 50 ms: open the cached 10k database, folders, first page | 2.2 ms (max 4.9 ms) |
+
 The time to show a message is these plus one frame (6.1 ms above).
+
+Click to list, reply and typing, in the app (`--mail --mail-bulk 0 --runs 5 --idle 5`, medians;
+`target/fork-mail-bench/mail-latency-*.json`):
+
+| Limit | Measured | Verdict |
+|---|---|---|
+| Click on Mail to cached list 50 ms | 4.1 ms to the list (2.9 to 4.2), then one frame (about 6 ms) | met |
+| Reply click to typing 50 ms, no network | The editor opens in the frame of the key press; no request waits. Longest frame from R through typing: 7.1 ms | met |
+| Typing in a reply no slower than the chat composer | 7.1 ms longest frame (6.4 to 10.3) against 11.6 ms (9.5 to 15.4) for the same 40 characters in the chat composer | met |
+
+On the 10k demo the list takes 1.9 s on first open, because the demo writes 10,000 messages
+into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
 
 **Idle memory, missed.** By mapping (`/proc/<pid>/smaps`, one run of each after 40 s):
 
