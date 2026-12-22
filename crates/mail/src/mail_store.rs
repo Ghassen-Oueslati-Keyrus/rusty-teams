@@ -16,7 +16,10 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use crate::error::{Error, Result};
 
 pub const MAIL_DATABASE_FILE: &str = "mail.sqlite3";
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_initial.sql"),
+    include_str!("migrations/0002_drafts.sql"),
+];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const SNIPPET_TOKENS: i64 = 12;
 const MAX_LISTED_SENDERS: usize = 3;
@@ -161,7 +164,7 @@ pub fn from_millis(value: i64) -> DateTime<Utc> {
     Utc.timestamp_millis_opt(value).single().unwrap_or_default()
 }
 
-fn address_lines(addresses: &[MailAddress]) -> String {
+pub(crate) fn address_lines(addresses: &[MailAddress]) -> String {
     addresses
         .iter()
         .map(|address| format!("{}\t{}", address.name, address.address))
@@ -169,7 +172,7 @@ fn address_lines(addresses: &[MailAddress]) -> String {
         .join("\n")
 }
 
-fn parse_address_lines(text: &str) -> Vec<MailAddress> {
+pub(crate) fn parse_address_lines(text: &str) -> Vec<MailAddress> {
     text.lines()
         .filter_map(|line| {
             let (name, address) = line.split_once('\t')?;
@@ -265,6 +268,8 @@ impl MailStore {
     }
 
     fn with_connection(mut connection: Connection) -> Result<Self> {
+        // A draft's files go with it.
+        connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection)?;
         Ok(MailStore {
             connection: Mutex::new(connection),

@@ -1,0 +1,401 @@
+//! Drafts to Outlook: made, saved, given their files, and sent. A send whose outcome is unknown
+//! is never tried again on its own: the draft stays, marked, for the user to check Sent Items.
+
+use chrono::{DateTime, Utc};
+use graph::{MailAddress, MailChange, MailMessage, WellKnownFolder};
+
+use crate::api::{ApiError, MailApi};
+use crate::drafts::{DraftState, LocalDraft};
+use crate::error::{Error, Result};
+use crate::mail_store::MailStore;
+
+/// Brings Outlook's draft in step with the local one: makes it (from `createReply` and the
+/// like for an answer), writes the content, then uploads the files it lacks. Returns the
+/// draft as it stands after.
+pub async fn save_to_outlook<A: MailApi>(
+    api: &A,
+    store: &MailStore,
+    local_id: &str,
+    signature: Option<&str>,
+) -> Result<Option<LocalDraft>> {
+    let Some(mut draft) = store.local_draft(local_id)? else {
+        return Ok(None);
+    };
+    if draft.server_id.is_none() {
+        let version = draft.updated_at;
+        let made = match (draft.kind.reply_kind(), &draft.source_id) {
+            (Some(kind), Some(source)) => api.reply_draft(source, kind).await?,
+            _ => api.new_draft(&draft.content(signature)).await?,
+        };
+        let answer = draft.kind.reply_kind().is_some();
+        let Some(linked) = store.link_server_draft(local_id, &made)? else {
+            return Ok(None);
+        };
+        draft = linked;
+        if !answer {
+            store.mark_draft_saved(local_id, version)?;
+            draft.saved_version = Some(version);
+        }
+    }
+    let Some(server_id) = draft.server_id.clone() else {
+        return Ok(Some(draft));
+    };
+    if draft.saved_version != Some(draft.updated_at) {
+        let version = draft.updated_at;
+        api.save_draft(&server_id, &draft.content(signature))
+            .await?;
+        store.mark_draft_saved(local_id, version)?;
+        draft.saved_version = Some(version);
+    }
+    for file in draft
+        .files
+        .iter_mut()
+        .filter(|file| file.server_id.is_none())
+    {
+        let Some(bytes) = store.draft_file_bytes(&file.local_id)? else {
+            continue;
+        };
+        let attached = api.add_attachment(&server_id, file, &bytes).await?;
+        store.set_draft_file_server(&file.local_id, &attached.id)?;
+        file.server_id = Some(attached.id);
+    }
+    Ok(Some(draft))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendOutcome {
+    Sent,
+    /// The send left but no answer came back. It may have gone out; the draft stays.
+    Unknown,
+    /// Nothing went out; the draft stays.
+    NotSent(ApiError),
+}
+
+/// Saves the draft to Outlook, then sends it, once.
+pub async fn send_draft<A: MailApi>(
+    api: &A,
+    store: &MailStore,
+    local_id: &str,
+    signature: Option<&str>,
+) -> Result<SendOutcome> {
+    let saved = match save_to_outlook(api, store, local_id, signature).await {
+        Ok(Some(draft)) => draft,
+        Ok(None) => return Ok(SendOutcome::NotSent(ApiError::Unexpected)),
+        Err(Error::Api(error)) => {
+            store.set_draft_state(local_id, DraftState::Failed)?;
+            return Ok(SendOutcome::NotSent(error));
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(server_id) = saved.server_id.clone().filter(|_| saved.is_saved()) else {
+        store.set_draft_state(local_id, DraftState::Failed)?;
+        return Ok(SendOutcome::NotSent(ApiError::Unexpected));
+    };
+    match api.send_draft(&server_id).await {
+        Ok(()) => {
+            store.remove_local_draft(local_id)?;
+            Ok(SendOutcome::Sent)
+        }
+        // The request may have reached Outlook before the answer was lost.
+        Err(ApiError::Offline { .. }) => {
+            store.set_draft_state(local_id, DraftState::Unknown)?;
+            Ok(SendOutcome::Unknown)
+        }
+        Err(error) => {
+            store.set_draft_state(local_id, DraftState::Failed)?;
+            Ok(SendOutcome::NotSent(error))
+        }
+    }
+}
+
+/// Throws a draft away: it leaves this device, and Outlook's copy goes to Deleted Items, as
+/// Outlook's Discard does. Offline, Outlook's copy stays in Drafts.
+pub async fn discard_draft<A: MailApi>(
+    api: Option<&A>,
+    store: &MailStore,
+    local_id: &str,
+) -> Result<()> {
+    let draft = store.local_draft(local_id)?;
+    store.remove_local_draft(local_id)?;
+    if let (Some(api), Some(server_id)) = (api, draft.and_then(|draft| draft.server_id)) {
+        let deleted = store.folder_id(WellKnownFolder::Deleted)?;
+        if let Some(deleted) = deleted {
+            match api.move_to(&server_id, &deleted).await {
+                Ok(()) | Err(ApiError::Refused { status: 404 }) => {}
+                Err(error) => log::info!("mail: a discarded draft stays in Outlook: {error}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The demo has no Outlook: a sent draft lands in the local Sent Items.
+pub fn deliver_locally(
+    store: &MailStore,
+    local_id: &str,
+    from: &MailAddress,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let Some(draft) = store.local_draft(local_id)? else {
+        return Ok(false);
+    };
+    let Some(sent) = store.folder_id(WellKnownFolder::Sent)? else {
+        return Ok(false);
+    };
+    let message = MailMessage {
+        id: format!("sent-{local_id}"),
+        conversation_id: draft.conv_key.clone(),
+        folder_id: sent.clone(),
+        subject: draft.subject.clone(),
+        preview: draft.body_text.chars().take(200).collect(),
+        from: Some(from.clone()),
+        to: draft.to.clone(),
+        cc: draft.cc.clone(),
+        received: now,
+        is_read: true,
+        flagged: false,
+        has_attachments: !draft.files.is_empty(),
+        importance: graph::Importance::Normal,
+        is_draft: false,
+        web_link: None,
+    };
+    store.apply_changes(&sent, &[MailChange::Upsert(message.clone())], None)?;
+    store.set_body(
+        &message.id,
+        &graph::MailBody {
+            html: true,
+            content: draft.content(None).html,
+        },
+        now,
+    )?;
+    store.remove_local_draft(local_id)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod outbox_tests {
+    use std::sync::Mutex;
+
+    use graph::{
+        DraftContent, MailAttachment, MailBody, MailDeltaPage, MailDraft, MailFolder, MailUpdate,
+        ReplyKind,
+    };
+
+    use super::*;
+    use crate::api::ApiResult;
+    use crate::compose::ComposeKind;
+    use crate::drafts::DraftFile;
+
+    /// Outlook as far as drafts go, recording every call.
+    #[derive(Default)]
+    struct Outlook {
+        calls: Mutex<Vec<String>>,
+        send_answer: Mutex<Option<ApiResult<()>>>,
+    }
+
+    impl Outlook {
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn record(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    impl MailApi for Outlook {
+        async fn well_known_folders(&self) -> ApiResult<Vec<(WellKnownFolder, String)>> {
+            Ok(Vec::new())
+        }
+        async fn folders(&self) -> ApiResult<Vec<MailFolder>> {
+            Ok(Vec::new())
+        }
+        async fn delta_start(&self, _: &str, _: DateTime<Utc>) -> ApiResult<MailDeltaPage> {
+            Err(ApiError::Unexpected)
+        }
+        async fn delta_at(&self, _: &str) -> ApiResult<MailDeltaPage> {
+            Err(ApiError::Unexpected)
+        }
+        async fn older(&self, _: &str, _: DateTime<Utc>) -> ApiResult<Vec<MailMessage>> {
+            Ok(Vec::new())
+        }
+        async fn body(&self, _: &str) -> ApiResult<MailBody> {
+            Err(ApiError::Unexpected)
+        }
+        async fn update(&self, _: &str, _: MailUpdate) -> ApiResult<()> {
+            Ok(())
+        }
+        async fn move_to(&self, message_id: &str, folder_id: &str) -> ApiResult<()> {
+            self.record(format!("move {message_id} {folder_id}"));
+            Ok(())
+        }
+        async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {
+            self.record(format!("{kind:?} {message_id}"));
+            Ok(MailDraft {
+                id: "server-1".into(),
+                conversation_id: Some("c1".into()),
+                subject: "RE: Plan".into(),
+                to: vec![MailAddress {
+                    name: "Ada".into(),
+                    address: "ada@example.com".into(),
+                }],
+                cc: Vec::new(),
+                bcc: Vec::new(),
+                body: MailBody {
+                    html: true,
+                    content: "<hr><p>Quoted</p>".into(),
+                },
+                web_link: None,
+            })
+        }
+        async fn save_draft(&self, draft_id: &str, content: &DraftContent) -> ApiResult<()> {
+            self.record(format!("save {draft_id} {}", content.html));
+            Ok(())
+        }
+        async fn send_draft(&self, draft_id: &str) -> ApiResult<()> {
+            self.record(format!("send {draft_id}"));
+            self.send_answer.lock().unwrap().take().unwrap_or(Ok(()))
+        }
+        async fn add_attachment(
+            &self,
+            draft_id: &str,
+            file: &DraftFile,
+            bytes: &[u8],
+        ) -> ApiResult<MailAttachment> {
+            self.record(format!("attach {draft_id} {} {}", file.name, bytes.len()));
+            Ok(MailAttachment {
+                id: format!("att-{}", file.local_id),
+                name: file.name.clone(),
+                content_type: file.content_type.clone(),
+                size: bytes.len() as u64,
+                is_inline: false,
+                content_id: None,
+            })
+        }
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn reply(store: &MailStore) {
+        let mut draft = LocalDraft::new("local-1".into(), ComposeKind::Reply, Utc::now());
+        draft.source_id = Some("m1".into());
+        draft.body_html = "<p>Yes</p>".into();
+        draft.body_text = "Yes".into();
+        store.save_local_draft(&draft).unwrap();
+        store
+            .add_draft_file(
+                "local-1",
+                &DraftFile {
+                    local_id: "f1".into(),
+                    name: "plan.txt".into(),
+                    content_type: "text/plain".into(),
+                    size: 4,
+                    content_id: None,
+                    server_id: None,
+                },
+                b"plan",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_reply_is_made_by_outlook_then_saved_with_its_quote_and_files() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        let saved = block_on(save_to_outlook(&outlook, &store, "local-1", Some("Dana")))
+            .unwrap()
+            .unwrap();
+        assert!(saved.is_saved());
+        assert_eq!(saved.to[0].address, "ada@example.com");
+        let calls = outlook.calls();
+        assert_eq!(calls[0], "Reply m1");
+        assert!(calls[1].starts_with("save server-1 <div><p>Yes</p><p>-- <br>Dana</p></div>"));
+        assert!(
+            calls[1].ends_with("<hr><p>Quoted</p>"),
+            "the quote goes back unchanged"
+        );
+        assert_eq!(calls[2], "attach server-1 plan.txt 4");
+        // Nothing changed: a second save sends nothing.
+        block_on(save_to_outlook(&outlook, &store, "local-1", Some("Dana"))).unwrap();
+        assert_eq!(outlook.calls().len(), 3);
+    }
+
+    #[test]
+    fn a_sent_draft_leaves_this_device() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        let outcome = block_on(send_draft(&outlook, &store, "local-1", None)).unwrap();
+        assert_eq!(outcome, SendOutcome::Sent);
+        assert!(store.local_draft("local-1").unwrap().is_none());
+        assert_eq!(outlook.calls().last().unwrap(), "send server-1");
+    }
+
+    #[test]
+    fn an_unknown_send_outcome_keeps_the_draft_and_never_retries() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        *outlook.send_answer.lock().unwrap() = Some(Err(ApiError::Offline { maybe_sent: true }));
+        let outcome = block_on(send_draft(&outlook, &store, "local-1", None)).unwrap();
+        assert_eq!(outcome, SendOutcome::Unknown);
+        let kept = store.local_draft("local-1").unwrap().unwrap();
+        assert_eq!(kept.state, DraftState::Unknown);
+        let sends = |outlook: &Outlook| {
+            outlook
+                .calls()
+                .iter()
+                .filter(|call| call.starts_with("send"))
+                .count()
+        };
+        assert_eq!(sends(&outlook), 1, "sent once, not retried");
+        // A restart does not send it either.
+        assert_eq!(store.hold_interrupted_sends().unwrap(), 0);
+        assert_eq!(
+            store.local_draft("local-1").unwrap().unwrap().state,
+            DraftState::Unknown
+        );
+    }
+
+    #[test]
+    fn a_refused_send_keeps_the_draft() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        *outlook.send_answer.lock().unwrap() = Some(Err(ApiError::Refused { status: 403 }));
+        let outcome = block_on(send_draft(&outlook, &store, "local-1", None)).unwrap();
+        assert_eq!(
+            outcome,
+            SendOutcome::NotSent(ApiError::Refused { status: 403 })
+        );
+        assert_eq!(
+            store.local_draft("local-1").unwrap().unwrap().state,
+            DraftState::Failed
+        );
+    }
+
+    #[test]
+    fn the_demo_delivers_to_sent_items() {
+        let store = MailStore::open_in_memory().unwrap();
+        crate::demo::seed(&store, Utc::now(), 0).unwrap();
+        reply(&store);
+        let me = MailAddress {
+            name: "Dana Demo".into(),
+            address: "dana@example.com".into(),
+        };
+        assert!(deliver_locally(&store, "local-1", &me, Utc::now()).unwrap());
+        let sent = store.folder_id(WellKnownFolder::Sent).unwrap().unwrap();
+        assert!(store.contains("sent-local-1").unwrap());
+        assert!(
+            store
+                .message("sent-local-1")
+                .unwrap()
+                .is_some_and(|message| message.folder_id == sent)
+        );
+    }
+}

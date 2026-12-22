@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use graph::{Graph, MailBody, MailDeltaPage, MailFolder, MailMessage, MailUpdate, WellKnownFolder};
+use graph::{
+    DraftContent, Graph, MailAttachment, MailBody, MailDeltaPage, MailDraft, MailFolder,
+    MailMessage, MailUpdate, ReplyKind, WellKnownFolder,
+};
 use tokio::sync::Semaphore;
 
 /// Mail requests at a time. Graph allows 4 per mailbox, and calendar calls share them.
@@ -97,6 +100,64 @@ pub trait MailApi: Send + Sync + 'static {
         message_id: &str,
         folder_id: &str,
     ) -> impl Future<Output = ApiResult<()>> + Send;
+
+    // Drafts and attachments. Fakes that only sync leave these out.
+
+    /// Whether sending is granted. Asks for a token; sends nothing.
+    fn can_send(&self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
+    fn reply_draft(
+        &self,
+        _message_id: &str,
+        _kind: ReplyKind,
+    ) -> impl Future<Output = ApiResult<MailDraft>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn new_draft(
+        &self,
+        _content: &DraftContent,
+    ) -> impl Future<Output = ApiResult<MailDraft>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn save_draft(
+        &self,
+        _draft_id: &str,
+        _content: &DraftContent,
+    ) -> impl Future<Output = ApiResult<()>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn send_draft(&self, _draft_id: &str) -> impl Future<Output = ApiResult<()>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn attachments(
+        &self,
+        _message_id: &str,
+    ) -> impl Future<Output = ApiResult<Vec<MailAttachment>>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn attachment_bytes(
+        &self,
+        _message_id: &str,
+        _attachment_id: &str,
+    ) -> impl Future<Output = ApiResult<Vec<u8>>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn add_attachment(
+        &self,
+        _draft_id: &str,
+        _file: &crate::drafts::DraftFile,
+        _bytes: &[u8],
+    ) -> impl Future<Output = ApiResult<MailAttachment>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
+    fn remove_attachment(
+        &self,
+        _draft_id: &str,
+        _attachment_id: &str,
+    ) -> impl Future<Output = ApiResult<()>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
 }
 
 fn mapped<T>(result: graph::Result<T>) -> ApiResult<T> {
@@ -104,6 +165,56 @@ fn mapped<T>(result: graph::Result<T>) -> ApiResult<T> {
 }
 
 impl MailApi for Graph {
+    async fn can_send(&self) -> bool {
+        self.can_send_mail().await
+    }
+
+    async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {
+        mapped(self.create_reply_draft(message_id, kind).await)
+    }
+
+    async fn new_draft(&self, content: &DraftContent) -> ApiResult<MailDraft> {
+        mapped(self.create_mail_draft(content).await)
+    }
+
+    async fn save_draft(&self, draft_id: &str, content: &DraftContent) -> ApiResult<()> {
+        mapped(self.update_mail_draft(draft_id, content).await)
+    }
+
+    async fn send_draft(&self, draft_id: &str) -> ApiResult<()> {
+        mapped(self.send_mail_draft(draft_id).await)
+    }
+
+    async fn attachments(&self, message_id: &str) -> ApiResult<Vec<MailAttachment>> {
+        mapped(self.mail_attachments(message_id).await)
+    }
+
+    async fn attachment_bytes(&self, message_id: &str, attachment_id: &str) -> ApiResult<Vec<u8>> {
+        mapped(self.mail_attachment_bytes(message_id, attachment_id).await)
+    }
+
+    async fn add_attachment(
+        &self,
+        draft_id: &str,
+        file: &crate::drafts::DraftFile,
+        bytes: &[u8],
+    ) -> ApiResult<MailAttachment> {
+        mapped(
+            self.add_mail_attachment(
+                draft_id,
+                &file.name,
+                &file.content_type,
+                bytes,
+                file.content_id.as_deref(),
+            )
+            .await,
+        )
+    }
+
+    async fn remove_attachment(&self, draft_id: &str, attachment_id: &str) -> ApiResult<()> {
+        mapped(self.remove_mail_attachment(draft_id, attachment_id).await)
+    }
+
     async fn well_known_folders(&self) -> ApiResult<Vec<(WellKnownFolder, String)>> {
         mapped(self.well_known_folder_ids().await)
     }
@@ -214,6 +325,57 @@ impl<A: MailApi> MailApi for Limited<A> {
 
     async fn move_to(&self, message_id: &str, folder_id: &str) -> ApiResult<()> {
         self.run(|api| async move { api.move_to(message_id, folder_id).await })
+            .await
+    }
+
+    async fn can_send(&self) -> bool {
+        self.run(|api| async move { Ok(api.can_send().await) })
+            .await
+            .unwrap_or(false)
+    }
+
+    async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {
+        self.run(|api| async move { api.reply_draft(message_id, kind).await })
+            .await
+    }
+
+    async fn new_draft(&self, content: &DraftContent) -> ApiResult<MailDraft> {
+        self.run(|api| async move { api.new_draft(content).await })
+            .await
+    }
+
+    async fn save_draft(&self, draft_id: &str, content: &DraftContent) -> ApiResult<()> {
+        self.run(|api| async move { api.save_draft(draft_id, content).await })
+            .await
+    }
+
+    async fn send_draft(&self, draft_id: &str) -> ApiResult<()> {
+        self.run(|api| async move { api.send_draft(draft_id).await })
+            .await
+    }
+
+    async fn attachments(&self, message_id: &str) -> ApiResult<Vec<MailAttachment>> {
+        self.run(|api| async move { api.attachments(message_id).await })
+            .await
+    }
+
+    async fn attachment_bytes(&self, message_id: &str, attachment_id: &str) -> ApiResult<Vec<u8>> {
+        self.run(|api| async move { api.attachment_bytes(message_id, attachment_id).await })
+            .await
+    }
+
+    async fn add_attachment(
+        &self,
+        draft_id: &str,
+        file: &crate::drafts::DraftFile,
+        bytes: &[u8],
+    ) -> ApiResult<MailAttachment> {
+        self.run(|api| async move { api.add_attachment(draft_id, file, bytes).await })
+            .await
+    }
+
+    async fn remove_attachment(&self, draft_id: &str, attachment_id: &str) -> ApiResult<()> {
+        self.run(|api| async move { api.remove_attachment(draft_id, attachment_id).await })
             .await
     }
 }
