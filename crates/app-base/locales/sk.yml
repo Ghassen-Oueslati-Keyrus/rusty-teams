@@ -2833,4 +2833,6 @@ mail:
   archive: "Archivovať"
   delete: "Odstrániť"
   move: "Presunúť do"
+  send_unknown: "Outlook nepotvrdil odoslanie tejto správy. Pred opätovným odoslaním skontrolujte Odoslané položky."
+  send_failed: "Správa nebola odoslaná. Je stále medzi konceptmi."
 # fork: mail end

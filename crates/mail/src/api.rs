@@ -107,6 +107,10 @@ pub trait MailApi: Send + Sync + 'static {
     fn can_send(&self) -> impl Future<Output = bool> + Send {
         async { false }
     }
+    /// My own addresses (mail and sign-in name), which reply all leaves out.
+    fn my_addresses(&self) -> impl Future<Output = ApiResult<Vec<String>>> + Send {
+        async { Ok(Vec::new()) }
+    }
     fn reply_draft(
         &self,
         _message_id: &str,
@@ -167,6 +171,19 @@ fn mapped<T>(result: graph::Result<T>) -> ApiResult<T> {
 impl MailApi for Graph {
     async fn can_send(&self) -> bool {
         self.can_send_mail().await
+    }
+
+    async fn my_addresses(&self) -> ApiResult<Vec<String>> {
+        let me = mapped(self.me().await)?;
+        let mut addresses: Vec<String> = me.mail.into_iter().collect();
+        if let Some(name) = me.user_principal_name
+            && !addresses
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&name))
+        {
+            addresses.push(name);
+        }
+        Ok(addresses)
     }
 
     async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {
@@ -332,6 +349,11 @@ impl<A: MailApi> MailApi for Limited<A> {
         self.run(|api| async move { Ok(api.can_send().await) })
             .await
             .unwrap_or(false)
+    }
+
+    async fn my_addresses(&self) -> ApiResult<Vec<String>> {
+        self.run(|api| async move { api.my_addresses().await })
+            .await
     }
 
     async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {

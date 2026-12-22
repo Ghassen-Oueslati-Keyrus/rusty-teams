@@ -2833,4 +2833,6 @@ mail:
   archive: "Arşivle"
   delete: "Sil"
   move: "Taşı"
+  send_unknown: "Outlook bu postanın gönderildiğini doğrulamadı. Yeniden göndermeden önce Gönderilmiş Öğeler'i kontrol edin."
+  send_failed: "Posta gönderilmedi. Hâlâ taslaklarınızda."
 # fork: mail end

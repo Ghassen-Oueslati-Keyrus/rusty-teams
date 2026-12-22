@@ -2833,4 +2833,6 @@ mail:
   archive: "Archivia"
   delete: "Elimina"
   move: "Sposta in"
+  send_unknown: "Outlook non ha confermato l’invio di questo messaggio. Controlla Posta inviata prima di inviarlo di nuovo."
+  send_failed: "Il messaggio non è stato inviato. È ancora tra le bozze."
 # fork: mail end

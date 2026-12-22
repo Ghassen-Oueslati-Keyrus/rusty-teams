@@ -642,6 +642,58 @@ impl MailStore {
             .is_some())
     }
 
+    /// People mail went to or came from, matching `query` in name or address, most frequent
+    /// first: recipient suggestions that work offline.
+    pub fn known_addresses(&self, query: &str, limit: usize) -> Result<Vec<MailAddress>> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.lock();
+        let mut statement = connection.prepare_cached(
+            "SELECT sender_name, sender_address, to_list, cc_list FROM messages
+             ORDER BY received DESC LIMIT 2000",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut counts: HashMap<String, (MailAddress, usize)> = HashMap::new();
+        for row in rows {
+            let (name, address, to, cc) = row?;
+            let people = std::iter::once(MailAddress { name, address })
+                .chain(parse_address_lines(&to))
+                .chain(parse_address_lines(&cc));
+            for person in people {
+                if person.address.is_empty()
+                    || !(person.name.to_lowercase().contains(&needle)
+                        || person.address.to_lowercase().contains(&needle))
+                {
+                    continue;
+                }
+                let key = person.address.to_lowercase();
+                let entry = counts.entry(key).or_insert((person, 0));
+                entry.1 += 1;
+            }
+        }
+        let mut found: Vec<(MailAddress, usize)> = counts.into_values().collect();
+        found.sort_by(|first, second| {
+            second
+                .1
+                .cmp(&first.1)
+                .then_with(|| first.0.name.cmp(&second.0.name))
+        });
+        Ok(found
+            .into_iter()
+            .take(limit)
+            .map(|(address, _)| address)
+            .collect())
+    }
+
     /// The ids of a conversation's messages in one folder, for actions on the whole row.
     pub fn conversation_ids(&self, folder_id: &str, conv_key: &str) -> Result<Vec<String>> {
         Ok(self

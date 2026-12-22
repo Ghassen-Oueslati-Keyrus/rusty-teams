@@ -2833,4 +2833,6 @@ mail:
   archive: "Archivieren"
   delete: "Löschen"
   move: "Verschieben nach"
+  send_unknown: "Outlook hat nicht bestätigt, dass diese E-Mail gesendet wurde. Prüfe „Gesendete Elemente“, bevor du sie erneut sendest."
+  send_failed: "Die E-Mail wurde nicht gesendet. Sie ist weiterhin in deinen Entwürfen."
 # fork: mail end

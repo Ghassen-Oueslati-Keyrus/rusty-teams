@@ -2833,4 +2833,6 @@ mail:
   archive: "封存"
   delete: "刪除"
   move: "移至"
+  send_unknown: "Outlook 未確認此郵件已傳送。再次傳送前，請檢查「寄件備份」。"
+  send_failed: "郵件未傳送，仍在草稿中。"
 # fork: mail end

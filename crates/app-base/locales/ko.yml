@@ -2833,4 +2833,6 @@ mail:
   archive: "보관"
   delete: "삭제"
   move: "이동"
+  send_unknown: "Outlook에서 이 메일의 전송을 확인하지 못했습니다. 다시 보내기 전에 보낸 편지함을 확인하세요."
+  send_failed: "메일을 보내지 못했습니다. 임시 보관함에 그대로 있습니다."
 # fork: mail end

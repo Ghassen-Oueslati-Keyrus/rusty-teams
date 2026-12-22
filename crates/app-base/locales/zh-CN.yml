@@ -2833,4 +2833,6 @@ mail:
   archive: "存档"
   delete: "删除"
   move: "移到"
+  send_unknown: "Outlook 未确认此邮件已发送。再次发送前，请检查“已发送邮件”。"
+  send_failed: "邮件未发送，仍在草稿中。"
 # fork: mail end

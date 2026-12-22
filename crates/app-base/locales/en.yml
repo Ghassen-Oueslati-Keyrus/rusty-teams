@@ -2833,4 +2833,6 @@ mail:
   archive: "Archive"
   delete: "Delete"
   move: "Move to"
+  send_unknown: "Outlook did not confirm that this mail was sent. Check Sent Items before you send it again."
+  send_failed: "The mail was not sent. It is still in your drafts."
 # fork: mail end

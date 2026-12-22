@@ -2688,4 +2688,6 @@ mail:
   archive: "アーカイブ"
   delete: "削除"
   move: "移動先"
+  send_unknown: "このメールが送信されたことを Outlook で確認できませんでした。再送信する前に送信済みアイテムを確認してください。"
+  send_failed: "メールは送信されませんでした。下書きに残っています。"
 # fork: mail end

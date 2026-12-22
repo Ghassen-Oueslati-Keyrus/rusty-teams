@@ -2833,4 +2833,6 @@ mail:
   archive: "Archiwizuj"
   delete: "Usuń"
   move: "Przenieś do"
+  send_unknown: "Outlook nie potwierdził wysłania tej wiadomości. Sprawdź Elementy wysłane, zanim wyślesz ją ponownie."
+  send_failed: "Wiadomość nie została wysłana. Nadal jest w wersjach roboczych."
 # fork: mail end

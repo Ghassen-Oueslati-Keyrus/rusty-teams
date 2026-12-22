@@ -5,6 +5,7 @@
 //! every Graph call on the network runtime; the UI thread only swaps the results in.
 
 pub mod body;
+pub mod compose;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -99,6 +100,7 @@ pub struct MailState {
     replay_at: Option<Instant>,
     replaying: bool,
     replay_again: bool,
+    compose: compose::ComposeSlot,
     _app_observer: Option<Subscription>,
 }
 
@@ -182,6 +184,7 @@ impl MailState {
             replay_at: None,
             replaying: false,
             replay_again: false,
+            compose: Default::default(),
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -285,6 +288,7 @@ impl MailState {
                     this.store = Some(store);
                     this.status = MailStatus::Ready;
                     this.set_folders(folders, cx);
+                    this.open_compose(cx);
                     this.poll_now(cx);
                 }
                 Err(error) => {
@@ -468,7 +472,7 @@ impl MailState {
 
     // ---- folders ----
 
-    fn reload_folders(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reload_folders(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -542,7 +546,7 @@ impl MailState {
     // ---- the list ----
 
     /// Reads the list again from the top, as long as it is now, after a sync page.
-    fn reload_list(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reload_list(&mut self, cx: &mut Context<Self>) {
         let (Some(store), Some(folder)) = (self.store.clone(), self.folder.clone()) else {
             return;
         };
@@ -805,7 +809,7 @@ impl MailState {
         self.refresh_thread(cx);
     }
 
-    fn raise_notice(&self, text: String, undo: Option<Undo>, cx: &mut Context<Self>) {
+    pub(crate) fn raise_notice(&self, text: String, undo: Option<Undo>, cx: &mut Context<Self>) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -1022,7 +1026,7 @@ impl MailState {
         Some(next)
     }
 
-    fn refresh_thread(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_thread(&mut self, cx: &mut Context<Self>) {
         let (Some(store), Some(key)) = (self.store.clone(), self.selected.clone()) else {
             return;
         };
@@ -1241,7 +1245,7 @@ enum Signal {
 }
 
 /// The kind of an error, for logs: never its text, which may quote a mail address.
-fn error_kind(error: &mail::Error) -> &'static str {
+pub(crate) fn error_kind(error: &mail::Error) -> &'static str {
     match error {
         mail::Error::Database(_) => "database",
         mail::Error::TooNew { .. } => "database too new",
@@ -1255,5 +1259,7 @@ fn error_kind(error: &mail::Error) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod compose_tests;
 #[cfg(test)]
 mod tests;

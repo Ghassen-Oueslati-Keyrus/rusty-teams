@@ -881,4 +881,6 @@ mail:
   archive: "Archivar"
   delete: "Eliminar"
   move: "Mover a"
+  send_unknown: "Outlook no confirmó que este correo se enviara. Revisa Elementos enviados antes de volver a enviarlo."
+  send_failed: "El correo no se envió. Sigue en tus borradores."
 # fork: mail end

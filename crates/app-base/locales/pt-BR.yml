@@ -910,4 +910,6 @@ mail:
   archive: "Arquivar"
   delete: "Excluir"
   move: "Mover para"
+  send_unknown: "O Outlook não confirmou o envio deste email. Verifique Itens Enviados antes de enviá-lo novamente."
+  send_failed: "O email não foi enviado. Ele continua nos seus rascunhos."
 # fork: mail end
