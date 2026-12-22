@@ -164,8 +164,7 @@ impl Render for MailSettings {
                             .px(px(8.))
                             .py(px(6.))
                             .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme::border())
+                            .bg(theme::surface_raised())
                             .text_size(px(13.))
                             .child(
                                 Textarea::new(&self.signature)
