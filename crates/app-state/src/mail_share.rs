@@ -7,7 +7,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use agents::{MessageContext, ThreadMessage};
 use chrono::{Local, TimeZone, Utc};
 use graph::{MailAddress, WellKnownFolder};
 use mail::{MailStore, MessageDetail};
@@ -155,9 +154,26 @@ fn local_time(received: i64) -> String {
         .unwrap_or_default()
 }
 
+/// One earlier mail of the thread an agent gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierMail {
+    pub sender: String,
+    pub text: String,
+    pub time: String,
+}
+
+/// What an agent action on a mail gets. Plain data: the agents code makes its prompt context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailContext {
+    pub sender: String,
+    pub chat: String,
+    pub message: String,
+    pub thread: Vec<EarlierMail>,
+}
+
 /// What an agent action on a mail gets: the mail, and the previews of the earlier mails of
 /// its conversation (not drafts, not deleted ones). One body read: it runs on the UI thread.
-pub fn agent_context(conversation_id: &str, message_id: &str) -> Option<MessageContext> {
+pub fn agent_context(conversation_id: &str, message_id: &str) -> Option<MailContext> {
     let conv_key = conv_key(conversation_id)?;
     let store = store()?;
     let message = store.message(message_id).ok()??;
@@ -178,17 +194,15 @@ pub fn agent_context(conversation_id: &str, message_id: &str) -> Option<MessageC
     let skipped = earlier.len().saturating_sub(THREAD_LIMIT);
     let thread = earlier[skipped..]
         .iter()
-        .map(|entry| ThreadMessage {
+        .map(|entry| EarlierMail {
             sender: person(&entry.from),
             text: entry.preview.clone(),
             time: local_time(entry.received),
         })
         .collect();
-    Some(MessageContext {
+    Some(MailContext {
         sender: person(&message.from),
         chat: format!("Mail: {}", message.subject),
-        conversation_id: conversation_id.to_owned(),
-        message_id: message_id.to_owned(),
         message: format!("Subject: {}\n\n{text}", message.subject),
         thread,
     })
