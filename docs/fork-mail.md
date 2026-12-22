@@ -34,8 +34,9 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 ### Size of the upstream diff
 
 At the end of Phase 8 (`git diff --numstat --diff-filter=M origin/main...HEAD`): 20 upstream
-files, 395 lines added and 10 changed, tests included. The language files add 1,692 lines, all in a `mail:` section appended at the
-end of each, plus one `open_mail` shortcut label. `Cargo.lock`: 58 lines, regenerated.
+files, 345 lines added and 9 removed, tests included, not counting `Cargo.lock` (58 lines,
+regenerated) and the language files (1,692 lines: a `mail:` section appended at the end of
+each, and one `open_mail` shortcut label).
 
 ## New files
 
@@ -164,6 +165,26 @@ end of each, plus one `open_mail` shortcut label. `Cargo.lock`: 58 lines, regene
 3. Conflicts elsewhere: keep upstream's change and put the `// fork: mail` block back.
 4. `cargo t mail`, `cargo t crate_layers`, `cargo t layout_guard`.
 5. `cargo run -p app -- --demo` and open Mail.
+
+### Trial merge, 22 Dec 2026
+
+`fork/mail` at `97da8faf` merged with upstream `9bba00a` (21 commits ahead of the fork's
+base), in a throwaway worktree, not committed. Upstream had moved its UI crates from
+`crates/app-*` to `crates/ui/*` and dropped their glob re-exports. What the merge needed:
+
+- Conflicts: `crates/ui/people/src/views/mod.rs` (take upstream's, add `mod switcher_mail`),
+  the macOS check in `.github/workflows/test.yml` (upstream's list plus `-p app-mail
+  -p app-mail-state -p mail`), `Cargo.lock` (upstream's, regenerated).
+- Moves, to follow upstream's layout: `crates/app-mail` to `crates/ui/mail`,
+  `crates/app-mail-state` to `crates/ui/mail-state`, `center/mail_toast.rs` under
+  `crates/ui/notify`; their `../mail` paths become `../../mail`; `crates/mail` is added to the
+  workspace members, which upstream now lists by hand.
+- Three imports: `theme`, `settings_rows` and `image_memory` now come from `app_ui_kit`.
+
+Everything else merged without conflict. The result builds, and the mail, shell, layout guard,
+crate layer, locale, switcher, rail and sign-out tests pass (393 tests, none failed). Before
+the merge, the fork's imports were named explicitly (`state::mail_slot`, `app_base::theme`) so
+the merge needs only the three lines above.
 
 ## Performance baseline
 
