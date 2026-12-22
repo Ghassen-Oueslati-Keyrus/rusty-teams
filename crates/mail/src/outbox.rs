@@ -2,7 +2,7 @@
 //! is never tried again on its own: the draft stays, marked, for the user to check Sent Items.
 
 use chrono::{DateTime, Utc};
-use graph::{MailAddress, MailChange, MailMessage, WellKnownFolder};
+use graph::{MailAddress, MailChange, MailMessage, MailUpdate, WellKnownFolder};
 
 use crate::api::{ApiError, MailApi};
 use crate::drafts::{DraftState, LocalDraft};
@@ -60,6 +60,30 @@ pub async fn save_to_outlook<A: MailApi>(
         file.server_id = Some(attached.id);
     }
     Ok(Some(draft))
+}
+
+/// The Outlook category a draft gets when the user is done with it but the app may not send:
+/// the user finds it in Drafts and sends it from Outlook.
+pub const READY_CATEGORY: &str = "Rusty Teams";
+
+/// Saves the draft to Outlook with its files, then gives it [`READY_CATEGORY`]. Returns
+/// whether Outlook has the draft with its category.
+pub async fn mark_ready<A: MailApi>(
+    api: &A,
+    store: &MailStore,
+    local_id: &str,
+    signature: Option<&str>,
+) -> Result<bool> {
+    let Some(draft) = save_to_outlook(api, store, local_id, signature).await? else {
+        return Ok(false);
+    };
+    let saved = draft.is_saved();
+    let Some(server_id) = draft.server_id.filter(|_| saved) else {
+        return Ok(false);
+    };
+    api.update(&server_id, MailUpdate::Categories(&[READY_CATEGORY]))
+        .await?;
+    Ok(true)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,8 +205,7 @@ mod outbox_tests {
     use std::sync::Mutex;
 
     use graph::{
-        DraftContent, MailAttachment, MailBody, MailDeltaPage, MailDraft, MailFolder, MailUpdate,
-        ReplyKind,
+        DraftContent, MailAttachment, MailBody, MailDeltaPage, MailDraft, MailFolder, ReplyKind,
     };
 
     use super::*;
@@ -225,7 +248,8 @@ mod outbox_tests {
         async fn body(&self, _: &str) -> ApiResult<MailBody> {
             Err(ApiError::Unexpected)
         }
-        async fn update(&self, _: &str, _: MailUpdate) -> ApiResult<()> {
+        async fn update(&self, message_id: &str, update: MailUpdate) -> ApiResult<()> {
+            self.record(format!("update {message_id} {update:?}"));
             Ok(())
         }
         async fn move_to(&self, message_id: &str, folder_id: &str) -> ApiResult<()> {
@@ -304,6 +328,25 @@ mod outbox_tests {
                 b"plan",
             )
             .unwrap();
+    }
+
+    #[test]
+    fn a_ready_draft_is_saved_with_its_files_then_given_the_category() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        assert!(block_on(mark_ready(&outlook, &store, "local-1", None)).unwrap());
+        let calls = outlook.calls();
+        assert_eq!(calls[0], "Reply m1");
+        assert_eq!(calls[2], "attach server-1 plan.txt 4");
+        assert_eq!(
+            calls.last().unwrap(),
+            "update server-1 Categories([\"Rusty Teams\"])"
+        );
+        assert!(
+            !calls.iter().any(|call| call.starts_with("send")),
+            "nothing is sent"
+        );
     }
 
     #[test]

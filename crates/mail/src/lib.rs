@@ -25,5 +25,8 @@ pub use mail_store::{
     MailStore, MessageDetail, SearchRow, cached_inbox_unread, from_millis, mail_database_files,
 };
 pub use mail_sync::{FolderOutcome, SyncConfig, load_older, refresh_folders, sync_folder};
-pub use outbox::{SendOutcome, deliver_locally, discard_draft, save_to_outlook, send_draft};
+pub use outbox::{
+    READY_CATEGORY, SendOutcome, deliver_locally, discard_draft, mark_ready, save_to_outlook,
+    send_draft,
+};
 pub use search::{HitSource, SearchHit, SearchQuery, highlight, merge_hits};

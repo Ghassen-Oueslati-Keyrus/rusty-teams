@@ -293,6 +293,19 @@ Click to list, reply and typing, in the app (`--mail --mail-bulk 0 --runs 5 --id
 On the 10k demo the list takes 1.9 s on first open, because the demo writes 10,000 messages
 into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
 
+## Sending without the right to send
+
+The owner's work account grants `Mail.ReadWrite` but not `Mail.Send`, so the app cannot
+send there. The owner chose draft-only for this version (22 Dec 2026). The compose footer then
+shows **Done, send from Outlook** instead of Send:
+- It saves the draft to Outlook with its files and gives it the Outlook category `Rusty Teams`
+  (`PATCH categories`, which `Mail.ReadWrite` covers), then closes the editor. Nothing is sent.
+- The user sends it from Outlook, where the category makes it easy to find.
+- An Outlook rule cannot send a draft; a Power Automate flow might, but that is the owner's
+  choice and outside the app.
+- `RUSTY_TEAMS_MAIL_DEMO_SEND=off` shows this in `--demo`. Screenshot:
+  `docs/screenshots/fork-mail/draft-ready.png`.
+
 ## Findings
 
 - **Live run on the owner's work account, 22 Dec 2026** (`teams-probe mail-sync --search …

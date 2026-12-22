@@ -14,7 +14,7 @@ use graph::MailAddress;
 use mail::compose::{ComposeKind, SendWarning, reply_recipients, reply_subject, send_warnings};
 use mail::{DraftFile, DraftState, LocalDraft, MailStore, SendOutcome};
 
-use crate::{MailState, error_kind};
+use crate::{Api, MailState, error_kind};
 
 /// A local save waits for a pause in typing this long.
 const LOCAL_SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -189,7 +189,7 @@ impl MailState {
                 this.compose.undo_send = undo;
                 this.compose.me = me.lines().map(str::to_owned).collect();
                 if demo {
-                    this.compose.can_send = true;
+                    this.compose.can_send = !mail::demo::sending_off();
                     this.compose.me = vec![DEMO_ME.1.into()];
                 }
                 cx.notify();
@@ -678,6 +678,92 @@ impl MailState {
         })
         .detach();
         cx.notify();
+    }
+
+    // ---- ready, without sending ----
+
+    /// Without the right to send: saves the open draft to Outlook with its files, gives it
+    /// the [`mail::READY_CATEGORY`] category, and closes it. The user sends it from Outlook.
+    /// No recipient stops it, as for a send.
+    pub fn finish_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.can_compose() || self.can_send() {
+            return;
+        }
+        let Some(open) = self.compose.open.as_mut() else {
+            return;
+        };
+        if open.draft.recipient_count() == 0 {
+            open.warnings = vec![SendWarning::NoRecipient];
+            cx.notify();
+            return;
+        }
+        let draft = open.draft.clone();
+        self.compose.open = None;
+        self.compose.local_save = None;
+        self.compose.server_save = None;
+        cx.notify();
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let api = self.api.clone().filter(|_| !self.mode.read_only);
+        let Some(api) = api else {
+            // The demo has no Outlook: the draft stays here.
+            cx.background_spawn(async move { store.save_local_draft(&draft) })
+                .detach();
+            self.raise_notice(tr("mail.compose.ready_done"), None, cx);
+            return;
+        };
+        self.mark_ready_when_saved(api, store, draft, cx);
+    }
+
+    fn mark_ready_when_saved(
+        &mut self,
+        api: Arc<Api>,
+        store: Arc<MailStore>,
+        draft: LocalDraft,
+        cx: &mut Context<Self>,
+    ) {
+        if self.compose.server_saving {
+            // An Outlook save is running: a second one now would upload its files twice.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SEND_RECHECK).await;
+                this.update(cx, |this, cx| {
+                    this.mark_ready_when_saved(api, store, draft, cx)
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        self.compose.server_saving = true;
+        let signature = Some(self.compose.signature.clone()).filter(|text| !text.is_empty());
+        let marking = app_base::runtime::spawn(async move {
+            store.save_local_draft(&draft)?;
+            mail::mark_ready(&*api, &store, &draft.local_id, signature.as_deref()).await
+        });
+        cx.spawn(async move |this, cx| {
+            let marked = marking.await;
+            this.update(cx, |this, cx| {
+                this.compose.server_saving = false;
+                this.compose.server_again = false;
+                match marked {
+                    Ok(Ok(true)) => {
+                        log::info!("mail: a draft is ready in Outlook");
+                        this.raise_notice(tr("mail.compose.ready_done"), None, cx);
+                    }
+                    Ok(Ok(false)) | Err(_) => {
+                        this.raise_notice(tr("mail.compose.ready_failed"), None, cx);
+                    }
+                    Ok(Err(error)) => {
+                        log::warn!("mail: a draft was not made ready: {}", error_kind(&error));
+                        this.raise_notice(tr("mail.compose.ready_failed"), None, cx);
+                    }
+                }
+                this.poll_now(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // ---- sending ----

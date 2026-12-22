@@ -1190,6 +1190,20 @@ impl Render for MailCompose {
         let footer = h_flex()
             .gap(px(8.))
             .items_center()
+            .when(!can_send, |row| {
+                row.child(
+                    Button::new("mail-compose-ready")
+                        .primary()
+                        .small()
+                        .icon(IconName::Check)
+                        .label(tr("mail.compose.ready"))
+                        .tooltip(tr("mail.compose.ready_hint"))
+                        .on_click({
+                            let mail = mail.clone();
+                            move |_, _, cx| mail.update(cx, |mail, cx| mail.finish_draft(cx))
+                        }),
+                )
+            })
             .when(can_send, |row| {
                 row.child(
                     Button::new("mail-compose-send")

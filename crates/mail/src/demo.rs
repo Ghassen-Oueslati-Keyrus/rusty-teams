@@ -372,6 +372,11 @@ pub fn status_shown() -> Option<DemoStatus> {
     }
 }
 
+/// The demo as an account without the right to send: `RUSTY_TEAMS_MAIL_DEMO_SEND=off`.
+pub fn sending_off() -> bool {
+    std::env::var("RUSTY_TEAMS_MAIL_DEMO_SEND").is_ok_and(|value| value == "off")
+}
+
 /// Bulk demo mail, to measure Mail at scale: `RUSTY_TEAMS_MAIL_DEMO_BULK=10000`.
 pub fn bulk() -> usize {
     std::env::var("RUSTY_TEAMS_MAIL_DEMO_BULK")

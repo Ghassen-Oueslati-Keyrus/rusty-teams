@@ -151,6 +151,8 @@ pub struct MailBody {
 pub enum MailUpdate {
     Read(bool),
     Flagged(bool),
+    /// Replaces the message's Outlook categories.
+    Categories(&'static [&'static str]),
 }
 
 impl MailUpdate {
@@ -160,6 +162,7 @@ impl MailUpdate {
             MailUpdate::Flagged(flagged) => json!({
                 "flag": { "flagStatus": if flagged { "flagged" } else { "notFlagged" } }
             }),
+            MailUpdate::Categories(names) => json!({ "categories": names }),
         }
     }
 }

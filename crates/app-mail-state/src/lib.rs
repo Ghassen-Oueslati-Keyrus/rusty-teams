@@ -46,7 +46,7 @@ const REPLAY_DELAY: Duration = Duration::from_millis(1500);
 /// Prepared bodies kept, most recent first.
 const BODY_CACHE: usize = 40;
 
-type Api = Limited<Graph>;
+pub(crate) type Api = Limited<Graph>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailStatus {
