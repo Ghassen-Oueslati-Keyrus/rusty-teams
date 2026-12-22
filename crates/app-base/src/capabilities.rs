@@ -64,6 +64,13 @@ impl Capabilities {
     pub fn calls(self) -> bool {
         self.context == TeamsContext::Work || self.personal_calling
     }
+
+    // fork: mail
+    /// Outlook mail of the account's work mailbox; a personal account has none here.
+    pub fn mail(self) -> bool {
+        self.context == TeamsContext::Work
+    }
+    // fork: mail end
 }
 
 #[cfg(test)]
@@ -79,6 +86,7 @@ mod tests {
         assert!(caps.personal_chat);
         assert!(!caps.calendar());
         assert!(!caps.calls());
+        assert!(!caps.mail()); // fork: mail
     }
 
     #[test]
@@ -88,5 +96,6 @@ mod tests {
         assert!(caps.mcp_agents);
         assert!(caps.calendar());
         assert!(caps.calls());
+        assert!(caps.mail()); // fork: mail
     }
 }

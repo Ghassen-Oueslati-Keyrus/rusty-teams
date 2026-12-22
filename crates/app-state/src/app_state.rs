@@ -306,6 +306,8 @@ pub struct AppState {
     pub grid_events: crate::call::calendar::GridEvents,
     /// The calendar of this org: a `CalendarState` of the crate above, which looks it up here.
     pub calendar: Option<gpui_kit::AnyEntity>,
+    /// The Mail state of this org, made the first time Mail opens (`app-mail-state`).
+    pub mail: Option<gpui_kit::AnyEntity>, // fork: mail
     /// The mailbox language, one source of the date format.
     pub(crate) mailbox_locale: Option<String>,
     pub calendar_nudge: Option<tokio::sync::mpsc::UnboundedSender<()>>,
@@ -603,6 +605,7 @@ impl AppState {
             calendar_events: Vec::new(),
             grid_events: Default::default(),
             calendar: None,
+            mail: None, // fork: mail
             mailbox_locale,
             calendar_nudge: None,
             calls_list: crate::call::CallsList::default(),

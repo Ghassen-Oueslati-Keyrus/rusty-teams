@@ -876,3 +876,28 @@ shared_tab:
   copy_links: "Copiar links (%{count})"
 attachments:
   files_external: Não é possível enviar arquivos em chats com pessoas de fora da sua organização.
+# fork: mail (docs/fork-mail.md)
+mail:
+  title: "Email"
+  folders: "Pastas"
+  all_filter: "Todos"
+  unread_filter: "Não lidos"
+  loading: "Carregando…"
+  empty_folder: "Esta pasta está vazia"
+  empty_unread: "Nenhum email não lido nesta pasta"
+  select_item: "Selecione uma mensagem para ler"
+  no_subject: "(Sem assunto)"
+  draft: "[Rascunho]"
+  to: "Para:"
+  cc: "Cc:"
+  pictures_blocked: "As imagens da web estão ocultas para proteger sua privacidade."
+  show_pictures: "Mostrar imagens"
+  simplified: "Esta mensagem é exibida como texto sem formatação."
+  open_in_outlook: "Abrir no Outlook"
+  body_failed: "Esta mensagem não foi carregada."
+  retry: "Tentar novamente"
+  offline: "Você está offline. Este é o email da última sincronização."
+  sign_in: "Entre novamente para receber novos emails."
+  sync_failed: "Não foi possível sincronizar o email com o Outlook."
+  back: "Voltar"
+# fork: mail end

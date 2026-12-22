@@ -1,0 +1,872 @@
+//! Fork only (docs/fork-mail.md): Outlook mail of the home org, one entity above `AppState`.
+//!
+//! Nothing here runs before Mail first opens: [`mail`] makes the entity then, and opens the
+//! mail database off the UI thread. Every database read runs on the background executor and
+//! every Graph call on the network runtime; the UI thread only swaps the results in.
+
+pub mod body;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use gpui_kit::*;
+use graph::{Graph, WellKnownFolder};
+use mail::{
+    ApiError, FolderRow, Limited, ListRow, MAIL_DATABASE_FILE, MailStore, MessageDetail, SyncConfig,
+};
+use state::app_state::{AppState, Mode};
+use state::backend::ConnectionState;
+
+pub use body::{BodyImage, BodyPart, ImageKind, PreparedBody};
+
+/// Rows a list read adds; the list asks for more as it nears its end.
+pub const LIST_PAGE: usize = 100;
+/// Rows from the end of the list at which the next page loads.
+pub const LIST_PREFETCH: usize = 30;
+const VISIBLE_POLL: Duration = Duration::from_secs(60);
+const HIDDEN_POLL: Duration = Duration::from_secs(5 * 60);
+/// Prepared bodies kept, most recent first.
+const BODY_CACHE: usize = 40;
+/// Bulk demo mail, to measure the list at scale: `RUSTY_TEAMS_MAIL_DEMO_BULK=10000`.
+const DEMO_BULK_VARIABLE: &str = "RUSTY_TEAMS_MAIL_DEMO_BULK";
+
+type Api = Limited<Graph>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailStatus {
+    /// The database is opening.
+    Opening,
+    Ready,
+    /// The last sync could not reach Outlook; the cached mail stays.
+    Offline,
+    /// The session needs a new sign-in.
+    SignIn,
+    /// Outlook refused or the database failed; the cached mail stays when there is any.
+    Failed,
+}
+
+/// Where the list stands below its last row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListEnd {
+    /// More rows wait in the database or in Outlook.
+    More,
+    Loading,
+    /// The folder's first message is shown.
+    Complete,
+}
+
+pub struct MailState {
+    app: WeakEntity<AppState>,
+    mode: Mode,
+    database: Option<PathBuf>,
+    store: Option<Arc<MailStore>>,
+    api: Option<Arc<Api>>,
+    status: MailStatus,
+    folders: Vec<FolderRow>,
+    folder: Option<String>,
+    rows: Vec<ListRow>,
+    list_end: ListEnd,
+    /// Bumped when the folder or the filter changes, so a late read for the old list is dropped.
+    list_generation: u64,
+    unread_only: bool,
+    selected: Option<String>,
+    thread: Vec<MessageDetail>,
+    expanded: HashSet<String>,
+    bodies: HashMap<String, Arc<PreparedBody>>,
+    body_order: VecDeque<String>,
+    loading_bodies: HashSet<String>,
+    failed_bodies: HashSet<String>,
+    pictures_shown: HashSet<String>,
+    visible: bool,
+    online: bool,
+    folders_synced: bool,
+    syncing: HashSet<String>,
+    synced_this_session: HashSet<String>,
+    poll: Option<Task<()>>,
+    _app_observer: Option<Subscription>,
+}
+
+/// The Mail state of `app`'s org, made on first use.
+pub fn mail(app: &Entity<AppState>, cx: &mut App) -> Entity<MailState> {
+    let existing = app.read(cx).mail.clone();
+    if let Some(mail) = existing.and_then(|mail| mail.downcast().ok()) {
+        return mail;
+    }
+    let mail = cx.new(|cx| MailState::new(app, cx));
+    let slot = mail.clone().into_any();
+    app.update(cx, |state, _| state.mail = Some(slot));
+    mail
+}
+
+/// The Mail state if Mail has opened in this org; never makes one.
+pub fn existing_mail(app: &Entity<AppState>, cx: &App) -> Option<Entity<MailState>> {
+    app.read(cx).mail.clone()?.downcast().ok()
+}
+
+/// The mail database of the account whose chat cache is `database`: next to it, in the
+/// account's own folder, so `--account` keeps them apart and sign-out removes it.
+pub fn mail_database_path(database: &Path) -> PathBuf {
+    database.parent().map_or_else(
+        || PathBuf::from(MAIL_DATABASE_FILE),
+        |folder| folder.join(MAIL_DATABASE_FILE),
+    )
+}
+
+impl MailState {
+    fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let state = app.read(cx);
+        let mode = state.mode;
+        let database = state.database.as_deref().map(mail_database_path);
+        let online = matches!(state.connection, ConnectionState::Online);
+        let api = if mode.demo || !state.mail_available() {
+            None
+        } else {
+            state
+                .engine
+                .as_ref()
+                .map(|engine| Arc::new(Limited::new(Graph::new(engine.remote().session().clone()))))
+        };
+        let observer = cx.observe(app, |this: &mut Self, app, cx| {
+            let online = matches!(app.read(cx).connection, ConnectionState::Online);
+            if online && !this.online {
+                this.online = true;
+                this.poll_now(cx);
+            }
+            this.online = online;
+        });
+        let mut mail = MailState {
+            app: app.downgrade(),
+            mode,
+            database,
+            store: None,
+            api,
+            status: MailStatus::Opening,
+            folders: Vec::new(),
+            folder: None,
+            rows: Vec::new(),
+            list_end: ListEnd::Loading,
+            list_generation: 0,
+            unread_only: false,
+            selected: None,
+            thread: Vec::new(),
+            expanded: HashSet::new(),
+            bodies: HashMap::new(),
+            body_order: VecDeque::new(),
+            loading_bodies: HashSet::new(),
+            failed_bodies: HashSet::new(),
+            pictures_shown: HashSet::new(),
+            visible: false,
+            online,
+            folders_synced: false,
+            syncing: HashSet::new(),
+            synced_this_session: HashSet::new(),
+            poll: None,
+            _app_observer: Some(observer),
+        };
+        mail.open(cx);
+        mail
+    }
+
+    // ---- reading ----
+
+    pub fn status(&self) -> MailStatus {
+        self.status
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.mode.demo
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.mode.read_only
+    }
+
+    pub fn folders(&self) -> &[FolderRow] {
+        &self.folders
+    }
+
+    pub fn folder(&self) -> Option<&FolderRow> {
+        let id = self.folder.as_deref()?;
+        self.folders.iter().find(|folder| folder.id == id)
+    }
+
+    pub fn rows(&self) -> &[ListRow] {
+        &self.rows
+    }
+
+    pub fn list_end(&self) -> ListEnd {
+        self.list_end
+    }
+
+    pub fn unread_only(&self) -> bool {
+        self.unread_only
+    }
+
+    /// The folder syncs now, so an empty list may still fill.
+    pub fn syncing_folder(&self) -> bool {
+        self.folder
+            .as_ref()
+            .is_some_and(|folder| self.syncing.contains(folder))
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// The selected conversation, newest message first.
+    pub fn thread(&self) -> &[MessageDetail] {
+        &self.thread
+    }
+
+    pub fn is_expanded(&self, message_id: &str) -> bool {
+        self.expanded.contains(message_id)
+    }
+
+    pub fn body(&self, message_id: &str) -> Option<&Arc<PreparedBody>> {
+        self.bodies.get(message_id)
+    }
+
+    pub fn body_failed(&self, message_id: &str) -> bool {
+        self.failed_bodies.contains(message_id)
+    }
+
+    pub fn pictures_shown(&self, message_id: &str) -> bool {
+        self.pictures_shown.contains(message_id)
+    }
+
+    pub fn inbox_unread(&self) -> u32 {
+        self.folders
+            .iter()
+            .find(|folder| folder.well_known == Some(WellKnownFolder::Inbox))
+            .map_or(0, |folder| folder.unread)
+    }
+
+    // ---- opening and polling ----
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        let database = self.database.clone();
+        let demo = self.mode.demo;
+        let opening = cx.background_spawn(async move {
+            let store = match (&database, demo) {
+                (Some(path), false) => MailStore::open(path)?,
+                _ => MailStore::open_in_memory()?,
+            };
+            if demo {
+                let bulk = std::env::var(DEMO_BULK_VARIABLE)
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+                mail::demo::seed(&store, Utc::now(), bulk)?;
+            }
+            let folders = store.folders()?;
+            mail::Result::Ok((Arc::new(store), folders))
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            this.update(cx, |this, cx| match opened {
+                Ok((store, folders)) => {
+                    this.store = Some(store);
+                    this.status = MailStatus::Ready;
+                    this.set_folders(folders, cx);
+                    this.poll_now(cx);
+                }
+                Err(error) => {
+                    log::warn!("mail: database did not open: {}", error_kind(&error));
+                    this.status = MailStatus::Failed;
+                    this.list_end = ListEnd::Complete;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Mail shows or hides. Showing polls at once; the poll then runs every minute, and every
+    /// five minutes while Mail is hidden.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.poll_now(cx);
+        } else {
+            self.schedule_poll(cx);
+        }
+    }
+
+    fn schedule_poll(&mut self, cx: &mut Context<Self>) {
+        if self.api.is_none() {
+            self.poll = None;
+            return;
+        }
+        let delay = if self.visible {
+            VISIBLE_POLL
+        } else {
+            HIDDEN_POLL
+        };
+        self.poll = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| this.poll_now(cx)).ok();
+        }));
+    }
+
+    /// Syncs the Inbox, and the open folder while Mail shows.
+    pub fn poll_now(&mut self, cx: &mut Context<Self>) {
+        if self.store.is_none() || self.api.is_none() {
+            return;
+        }
+        self.sync(None, cx);
+        if self.visible
+            && let Some(folder) = self.folder.clone()
+            && self.folder().and_then(|folder| folder.well_known) != Some(WellKnownFolder::Inbox)
+        {
+            self.sync(Some(folder), cx);
+        }
+        self.schedule_poll(cx);
+    }
+
+    /// Retries after an error, from the banner.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.store.is_none() {
+            self.status = MailStatus::Opening;
+            cx.notify();
+            self.open(cx);
+            return;
+        }
+        self.poll_now(cx);
+    }
+
+    /// Syncs `folder`, or the Inbox; the folder list first when it has not synced this session.
+    fn sync(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
+        let (Some(store), Some(api)) = (self.store.clone(), self.api.clone()) else {
+            return;
+        };
+        let key = folder.clone().unwrap_or_default();
+        if !self.syncing.insert(key.clone()) {
+            return;
+        }
+        if folder.is_none() {
+            // The Inbox id is known once the folders are; syncing it shows on the list too.
+            if let Some(inbox) = self.well_known_id(WellKnownFolder::Inbox) {
+                self.syncing.insert(inbox);
+            }
+        }
+        cx.notify();
+        let refresh_folders = !self.folders_synced;
+        let (signals, mut received) = tokio::sync::mpsc::unbounded_channel::<Signal>();
+        let synced = app_base::runtime::spawn(async move {
+            if refresh_folders {
+                mail::refresh_folders(&*api, &store).await?;
+                let _ = signals.send(Signal::Folders);
+            }
+            let folder = match folder {
+                Some(folder) => folder,
+                None => match store.folder_id(WellKnownFolder::Inbox)? {
+                    Some(inbox) => inbox,
+                    None => return Ok(None),
+                },
+            };
+            let outcome = mail::sync_folder(
+                &*api,
+                &store,
+                &folder,
+                SyncConfig::default(),
+                Utc::now(),
+                |_| {
+                    let _ = signals.send(Signal::Page);
+                },
+            )
+            .await?;
+            let _ = signals.send(Signal::Folders);
+            mail::Result::Ok(Some((folder, outcome)))
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(signal) = received.recv().await {
+                let updated = this.update(cx, |this, cx| match signal {
+                    Signal::Folders => {
+                        this.folders_synced = true;
+                        this.reload_folders(cx);
+                    }
+                    Signal::Page => this.reload_list(cx),
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+            let result = synced.await;
+            this.update(cx, |this, cx| {
+                this.syncing.remove(&key);
+                if key.is_empty()
+                    && let Some(inbox) = this.well_known_id(WellKnownFolder::Inbox)
+                {
+                    this.syncing.remove(&inbox);
+                }
+                match result {
+                    Ok(Ok(Some((folder, outcome)))) => {
+                        log::info!(
+                            "mail: synced a folder: {} pages, {} changed, {} removed, {} swept{}",
+                            outcome.pages,
+                            outcome.upserts,
+                            outcome.removals,
+                            outcome.swept,
+                            if outcome.restarted { ", restarted" } else { "" }
+                        );
+                        this.synced_this_session.insert(folder);
+                        this.status = MailStatus::Ready;
+                    }
+                    Ok(Ok(None)) => this.status = MailStatus::Ready,
+                    Ok(Err(error)) => this.sync_failed(&error),
+                    Err(_) => this.status = MailStatus::Failed,
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn sync_failed(&mut self, error: &mail::Error) {
+        log::warn!("mail: sync failed: {}", error_kind(error));
+        self.status = match error {
+            mail::Error::Api(ApiError::Offline { .. }) => MailStatus::Offline,
+            mail::Error::Api(ApiError::SignIn) => MailStatus::SignIn,
+            // Outlook asked to wait; the next poll tries again.
+            mail::Error::Api(ApiError::Throttled { .. }) => self.status,
+            _ => MailStatus::Failed,
+        };
+    }
+
+    fn well_known_id(&self, well_known: WellKnownFolder) -> Option<String> {
+        self.folders
+            .iter()
+            .find(|folder| folder.well_known == Some(well_known))
+            .map(|folder| folder.id.clone())
+    }
+
+    // ---- folders ----
+
+    fn reload_folders(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let reading = cx.background_spawn(async move { store.folders() });
+        cx.spawn(async move |this, cx| {
+            let folders = reading.await;
+            this.update(cx, |this, cx| match folders {
+                Ok(folders) => this.set_folders(folders, cx),
+                Err(error) => log::warn!("mail: folders did not load: {}", error_kind(&error)),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_folders(&mut self, folders: Vec<FolderRow>, cx: &mut Context<Self>) {
+        self.folders = folders;
+        let current = self
+            .folder
+            .as_ref()
+            .filter(|id| self.folders.iter().any(|folder| &folder.id == *id));
+        if current.is_none() {
+            match self.well_known_id(WellKnownFolder::Inbox) {
+                Some(inbox) => self.open_folder(inbox, cx),
+                None => {
+                    self.list_end = if self.folders_synced || self.api.is_none() {
+                        ListEnd::Complete
+                    } else {
+                        ListEnd::Loading
+                    };
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Shows `folder_id`. A folder other than the Inbox syncs the first time it opens.
+    pub fn open_folder(&mut self, folder_id: String, cx: &mut Context<Self>) {
+        let same = self.folder.as_deref() == Some(folder_id.as_str());
+        self.folder = Some(folder_id.clone());
+        if !same {
+            self.list_generation += 1;
+            self.rows.clear();
+            self.selected = None;
+            self.thread.clear();
+            self.expanded.clear();
+        }
+        self.list_end = ListEnd::Loading;
+        self.reload_list(cx);
+        if !self.synced_this_session.contains(&folder_id) && self.store.is_some() {
+            self.sync(Some(folder_id), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn set_unread_only(&mut self, unread_only: bool, cx: &mut Context<Self>) {
+        if self.unread_only == unread_only {
+            return;
+        }
+        self.unread_only = unread_only;
+        self.list_generation += 1;
+        self.rows.clear();
+        self.list_end = ListEnd::Loading;
+        self.reload_list(cx);
+        cx.notify();
+    }
+
+    // ---- the list ----
+
+    /// Reads the list again from the top, as long as it is now, after a sync page.
+    fn reload_list(&mut self, cx: &mut Context<Self>) {
+        let (Some(store), Some(folder)) = (self.store.clone(), self.folder.clone()) else {
+            return;
+        };
+        let limit = self.rows.len().max(LIST_PAGE);
+        let generation = self.list_generation;
+        let unread_only = self.unread_only;
+        let reading =
+            cx.background_spawn(async move { store.list(&folder, None, limit, unread_only, true) });
+        cx.spawn(async move |this, cx| {
+            let rows = reading.await;
+            this.update(cx, |this, cx| {
+                if this.list_generation != generation {
+                    return;
+                }
+                match rows {
+                    Ok(rows) => {
+                        let full = rows.len() >= limit;
+                        this.rows = rows;
+                        this.list_end = if full {
+                            ListEnd::More
+                        } else {
+                            this.end_below()
+                        };
+                        this.refresh_thread(cx);
+                    }
+                    Err(error) => {
+                        log::warn!("mail: list did not load: {}", error_kind(&error));
+                        this.list_end = ListEnd::Complete;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Below the rows the database holds: Outlook may have older mail.
+    fn end_below(&self) -> ListEnd {
+        if self.api.is_some() && !self.unread_only {
+            ListEnd::More
+        } else {
+            ListEnd::Complete
+        }
+    }
+
+    /// The list nears its end: the next rows from the database, else older mail from Outlook.
+    pub fn load_more(&mut self, cx: &mut Context<Self>) {
+        if self.list_end != ListEnd::More {
+            return;
+        }
+        let (Some(store), Some(folder)) = (self.store.clone(), self.folder.clone()) else {
+            return;
+        };
+        self.list_end = ListEnd::Loading;
+        let cursor = self.rows.last().map(ListRow::cursor);
+        let generation = self.list_generation;
+        let unread_only = self.unread_only;
+        let api = self.api.clone().filter(|_| !unread_only);
+        let loading = self.run(
+            async move {
+                let local = store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, true)?;
+                if local.len() >= LIST_PAGE {
+                    return mail::Result::Ok((local, true));
+                }
+                let Some(api) = api else {
+                    return Ok((local, false));
+                };
+                if store.history_complete(&folder)? {
+                    return Ok((local, false));
+                }
+                let came = mail::load_older(&*api, &store, &folder, Utc::now()).await?;
+                let rows = store.list(&folder, cursor.as_ref(), LIST_PAGE, unread_only, true)?;
+                Ok((rows, came > 0))
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let loaded = loading.await;
+            this.update(cx, |this, cx| {
+                if this.list_generation != generation {
+                    return;
+                }
+                match loaded {
+                    Some(Ok((rows, more))) => {
+                        let known: HashSet<&str> =
+                            this.rows.iter().map(|row| row.key.as_str()).collect();
+                        let fresh: Vec<ListRow> = rows
+                            .into_iter()
+                            .filter(|row| !known.contains(row.key.as_str()))
+                            .collect();
+                        this.rows.extend(fresh);
+                        this.list_end = if more {
+                            ListEnd::More
+                        } else {
+                            ListEnd::Complete
+                        };
+                    }
+                    Some(Err(error)) => {
+                        this.sync_failed(&error);
+                        // Scrolling again retries.
+                        this.list_end = ListEnd::More;
+                    }
+                    None => this.list_end = ListEnd::More,
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---- the reading pane ----
+
+    /// Opens a conversation of the list in the reading pane.
+    pub fn select(&mut self, key: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.selected = Some(key);
+        self.thread.clear();
+        self.expanded.clear();
+        self.refresh_thread(cx);
+        cx.notify();
+    }
+
+    /// Closes the reading pane, for Back in a narrow window.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.thread.clear();
+        self.expanded.clear();
+        cx.notify();
+    }
+
+    /// The next or previous conversation of the list, for the arrow keys.
+    pub fn select_adjacent(&mut self, forward: bool, cx: &mut Context<Self>) -> Option<usize> {
+        let index = self
+            .selected
+            .as_ref()
+            .and_then(|key| self.rows.iter().position(|row| &row.key == key));
+        let next = match (index, forward) {
+            (None, _) => 0,
+            (Some(index), true) => (index + 1).min(self.rows.len().saturating_sub(1)),
+            (Some(index), false) => index.saturating_sub(1),
+        };
+        let key = self.rows.get(next)?.key.clone();
+        self.select(key, cx);
+        if next + LIST_PREFETCH >= self.rows.len() {
+            self.load_more(cx);
+        }
+        Some(next)
+    }
+
+    fn refresh_thread(&mut self, cx: &mut Context<Self>) {
+        let (Some(store), Some(key)) = (self.store.clone(), self.selected.clone()) else {
+            return;
+        };
+        let hidden: Vec<String> = [WellKnownFolder::Deleted, WellKnownFolder::Junk]
+            .into_iter()
+            .filter_map(|folder| self.well_known_id(folder))
+            .filter(|id| self.folder.as_ref() != Some(id))
+            .collect();
+        let reading = cx.background_spawn({
+            let key = key.clone();
+            async move { store.conversation(&key) }
+        });
+        cx.spawn(async move |this, cx| {
+            let thread = reading.await;
+            this.update(cx, |this, cx| {
+                // Another conversation opened meanwhile, or the read failed.
+                let (true, Ok(mut thread)) = (this.selected.as_ref() == Some(&key), thread) else {
+                    return;
+                };
+                thread.retain(|message| !hidden.contains(&message.folder_id));
+                if thread.is_empty() {
+                    // Gone from the cache (moved or deleted elsewhere): keep what shows.
+                    return;
+                }
+                if this.expanded.is_empty() {
+                    // Like Outlook: the newest message and every unread one open.
+                    let mut open: Vec<String> = thread
+                        .iter()
+                        .filter(|message| !message.is_read)
+                        .map(|message| message.id.clone())
+                        .collect();
+                    if let Some(newest) = thread.first() {
+                        open.push(newest.id.clone());
+                    }
+                    this.expanded.extend(open);
+                }
+                this.thread = thread;
+                let wanted: Vec<String> = this
+                    .thread
+                    .iter()
+                    .filter(|message| this.expanded.contains(&message.id))
+                    .map(|message| message.id.clone())
+                    .collect();
+                for id in wanted {
+                    this.load_body(id, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens or closes a message of the conversation.
+    pub fn toggle_expanded(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        if !self.expanded.remove(message_id) {
+            self.expanded.insert(message_id.to_owned());
+            self.load_body(message_id.to_owned(), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn show_pictures(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        self.pictures_shown.insert(message_id.to_owned());
+        cx.notify();
+    }
+
+    fn load_body(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if self.bodies.contains_key(&message_id) {
+            self.touch_body(&message_id);
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if !self.loading_bodies.insert(message_id.clone()) {
+            return;
+        }
+        self.failed_bodies.remove(&message_id);
+        let api = self.api.clone();
+        let id = message_id.clone();
+        let loading = self.run(
+            async move {
+                let stored = store.body(&id)?;
+                let body = match (stored, api) {
+                    (Some(body), _) => body,
+                    (None, Some(api)) => {
+                        let body = mail::MailApi::body(&*api, &id).await?;
+                        store.set_body(&id, &body, Utc::now())?;
+                        body
+                    }
+                    (None, None) => graph::MailBody {
+                        html: false,
+                        content: String::new(),
+                    },
+                };
+                mail::Result::Ok(body::prepare(&body))
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let prepared = loading.await;
+            this.update(cx, |this, cx| {
+                this.loading_bodies.remove(&message_id);
+                match prepared {
+                    Some(Ok(prepared)) => this.cache_body(message_id, prepared),
+                    Some(Err(error)) => {
+                        this.sync_failed(&error);
+                        this.failed_bodies.insert(message_id);
+                    }
+                    None => {
+                        this.failed_bodies.insert(message_id);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Retries a body that did not load.
+    pub fn retry_body(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        self.load_body(message_id.to_owned(), cx);
+        cx.notify();
+    }
+
+    fn cache_body(&mut self, message_id: String, prepared: PreparedBody) {
+        self.bodies.insert(message_id.clone(), Arc::new(prepared));
+        self.touch_body(&message_id);
+        while self.body_order.len() > BODY_CACHE {
+            if let Some(old) = self.body_order.pop_back() {
+                // A body of the open conversation stays.
+                if self.thread.iter().any(|message| message.id == old) {
+                    self.body_order.push_front(old);
+                    break;
+                }
+                self.bodies.remove(&old);
+            }
+        }
+    }
+
+    fn touch_body(&mut self, message_id: &str) {
+        self.body_order.retain(|id| id != message_id);
+        self.body_order.push_front(message_id.to_owned());
+    }
+
+    /// Runs `work` on the network runtime when it may call Outlook, else on the background
+    /// executor (the demo and tests, where no tokio runtime is needed).
+    fn run<T: Send + 'static>(
+        &self,
+        work: impl std::future::Future<Output = T> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<T>> {
+        if self.api.is_some() {
+            let receiver = app_base::runtime::spawn(work);
+            cx.background_spawn(async move { receiver.await.ok() })
+        } else {
+            cx.background_spawn(async move { Some(work.await) })
+        }
+    }
+
+    pub fn is_loading_body(&self, message_id: &str) -> bool {
+        self.loading_bodies.contains(message_id)
+    }
+
+    /// The `AppState` this mail belongs to.
+    pub fn app(&self) -> Option<Entity<AppState>> {
+        self.app.upgrade()
+    }
+}
+
+enum Signal {
+    Folders,
+    Page,
+}
+
+/// The kind of an error, for logs: never its text, which may quote a mail address.
+fn error_kind(error: &mail::Error) -> &'static str {
+    match error {
+        mail::Error::Database(_) => "database",
+        mail::Error::TooNew { .. } => "database too new",
+        mail::Error::Folder(_) => "folder",
+        mail::Error::Api(ApiError::Gone) => "delta expired",
+        mail::Error::Api(ApiError::Throttled { .. }) => "throttled",
+        mail::Error::Api(ApiError::Offline { .. }) => "offline",
+        mail::Error::Api(ApiError::SignIn) => "sign-in",
+        mail::Error::Api(ApiError::Refused { .. }) => "refused",
+        mail::Error::Api(ApiError::Unexpected) => "unexpected answer",
+    }
+}
+
+#[cfg(test)]
+mod tests;

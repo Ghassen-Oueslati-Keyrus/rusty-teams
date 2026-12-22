@@ -848,3 +848,28 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+# fork: mail (docs/fork-mail.md)
+mail:
+  title: "E-mail"
+  folders: "Mappen"
+  all_filter: "Alle"
+  unread_filter: "Ongelezen"
+  loading: "Laden…"
+  empty_folder: "Deze map is leeg"
+  empty_unread: "Geen ongelezen e-mail in deze map"
+  select_item: "Selecteer een bericht om te lezen"
+  no_subject: "(Geen onderwerp)"
+  draft: "[Concept]"
+  to: "Aan:"
+  cc: "Cc:"
+  pictures_blocked: "Afbeeldingen van het web zijn verborgen om je privacy te beschermen."
+  show_pictures: "Afbeeldingen weergeven"
+  simplified: "Dit bericht wordt als platte tekst weergegeven."
+  open_in_outlook: "Openen in Outlook"
+  body_failed: "Dit bericht is niet geladen."
+  retry: "Opnieuw proberen"
+  offline: "Je bent offline. Dit is e-mail van de laatste synchronisatie."
+  sign_in: "Meld je opnieuw aan om nieuwe e-mail te ontvangen."
+  sync_failed: "E-mail kon niet worden gesynchroniseerd met Outlook."
+  back: "Terug"
+# fork: mail end

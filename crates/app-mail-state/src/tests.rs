@@ -1,0 +1,187 @@
+use std::sync::Arc;
+
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use state::app_state::{AppState, Mode};
+use store::Store;
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use chrono::Utc;
+use graph::WellKnownFolder;
+use mail::MAIL_DATABASE_FILE;
+
+use super::{
+    LIST_PAGE, ListEnd, MailState, MailStatus, body, existing_mail, mail, mail_database_path,
+};
+
+fn demo_app(cx: &mut TestAppContext) -> Entity<AppState> {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mode = Mode {
+        demo: true,
+        ..Mode::default()
+    };
+    cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+}
+
+fn opened(cx: &mut TestAppContext) -> (Entity<AppState>, Entity<MailState>) {
+    let app = demo_app(cx);
+    let mail = cx.update(|cx| mail(&app, cx));
+    cx.run_until_parked();
+    (app, mail)
+}
+
+#[gpui_kit::test]
+fn nothing_of_mail_exists_until_it_opens(cx: &mut TestAppContext) {
+    let app = demo_app(cx);
+    cx.update(|cx| {
+        assert!(app.read(cx).mail.is_none());
+        assert!(existing_mail(&app, cx).is_none());
+    });
+    let first = cx.update(|cx| mail(&app, cx));
+    let again = cx.update(|cx| mail(&app, cx));
+    assert_eq!(
+        first.entity_id(),
+        again.entity_id(),
+        "one Mail state per org"
+    );
+}
+
+#[gpui_kit::test]
+fn the_demo_opens_on_the_inbox(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert_eq!(mail.status(), MailStatus::Ready);
+        assert_eq!(
+            mail.folder().unwrap().well_known,
+            Some(WellKnownFolder::Inbox)
+        );
+        assert_eq!(mail.rows()[0].key, "demo-conv-rollout", "newest first");
+        assert_eq!(
+            mail.list_end(),
+            ListEnd::Complete,
+            "the demo has no Outlook"
+        );
+        assert!(mail.inbox_unread() > 0);
+        assert!(mail.selected().is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_conversation_opens_with_its_newest_and_unread_messages(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    mail.update(cx, |mail, cx| mail.select("demo-conv-rollout".into(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        let ids: Vec<&str> = mail.thread().iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["d-rollout-1", "d-rollout-2", "d-rollout-3"],
+            "the sent reply too"
+        );
+        assert!(mail.is_expanded("d-rollout-1"));
+        assert!(
+            !mail.is_expanded("d-rollout-3"),
+            "read and older: collapsed"
+        );
+        let body = mail.body("d-rollout-1").expect("body prepared");
+        assert!(body::visible_text(body).contains("Freeze the branch"));
+    });
+    mail.update(cx, |mail, cx| mail.toggle_expanded("d-rollout-3", cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(mail.read(cx).body("d-rollout-3").is_some()));
+}
+
+#[gpui_kit::test]
+fn web_pictures_wait_for_the_reader(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    mail.update(cx, |mail, cx| mail.select("demo-conv-digest".into(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert_eq!(mail.body("d-digest").unwrap().remote_images, 1);
+        assert!(!mail.pictures_shown("d-digest"));
+    });
+    mail.update(cx, |mail, cx| mail.show_pictures("d-digest", cx));
+    cx.update(|cx| assert!(mail.read(cx).pictures_shown("d-digest")));
+}
+
+#[gpui_kit::test]
+fn a_long_folder_loads_in_pages(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let store = cx.update(|cx| mail.read(cx).store.clone().unwrap());
+    // Three messages to a conversation: about three pages of rows.
+    mail::demo::seed(&store, Utc::now(), 9 * LIST_PAGE).unwrap();
+    mail.update(cx, |mail, cx| {
+        let inbox = mail.folder.clone().unwrap();
+        mail.list_generation += 1;
+        mail.rows.clear();
+        mail.open_folder(inbox, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(mail.read(cx).rows().len(), LIST_PAGE);
+        assert_eq!(mail.read(cx).list_end(), ListEnd::More);
+    });
+    for _ in 0..4 {
+        mail.update(cx, |mail, cx| mail.load_more(cx));
+        cx.run_until_parked();
+    }
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert_eq!(mail.list_end(), ListEnd::Complete);
+        let keys: HashSet<&str> = mail.rows().iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys.len(), mail.rows().len(), "no conversation twice");
+        assert!(mail.rows().len() > 2 * LIST_PAGE);
+    });
+}
+
+#[gpui_kit::test]
+fn another_folder_and_the_unread_filter(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    mail.update(cx, |mail, cx| mail.select("demo-conv-rollout".into(), cx));
+    mail.update(cx, |mail, cx| mail.open_folder("receipts".into(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert!(mail.rows().is_empty(), "an empty folder");
+        assert!(
+            mail.selected().is_none(),
+            "the reading pane clears with the folder"
+        );
+    });
+    mail.update(cx, |mail, cx| {
+        mail.open_folder("inbox".into(), cx);
+        mail.set_unread_only(true, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let rows = mail.read(cx).rows();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row.unread > 0));
+    });
+}
+
+#[gpui_kit::test]
+fn arrow_keys_walk_the_list(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let first = mail.update(cx, |mail, cx| mail.select_adjacent(true, cx));
+    assert_eq!(first, Some(0));
+    let second = mail.update(cx, |mail, cx| mail.select_adjacent(true, cx));
+    assert_eq!(second, Some(1));
+    let back = mail.update(cx, |mail, cx| mail.select_adjacent(false, cx));
+    assert_eq!(back, Some(0));
+}
+
+#[test]
+fn each_account_has_its_own_mail_database() {
+    let first = mail_database_path(Path::new("/data/accounts/a/cache.sqlite3"));
+    let second = mail_database_path(Path::new("/data/accounts/b/cache.sqlite3"));
+    assert_ne!(first, second);
+    assert_eq!(
+        first,
+        Path::new("/data/accounts/a").join(MAIL_DATABASE_FILE)
+    );
+}

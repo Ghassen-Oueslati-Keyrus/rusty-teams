@@ -286,6 +286,7 @@ dependencies = [
  "app-cards",
  "app-composer",
  "app-conversation",
+ "app-mail",
  "app-notify",
  "app-people",
  "app-settings",
@@ -541,6 +542,41 @@ dependencies = [
  "tokio",
  "uuid",
  "webview",
+]
+
+[[package]]
+name = "app-mail"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-mail-state",
+ "app-state",
+ "app-ui-kit",
+ "app-widgets",
+ "chrono",
+ "gpui-kit",
+ "graph",
+ "mail",
+ "store",
+ "url",
+]
+
+[[package]]
+name = "app-mail-state"
+version = "0.11.0"
+dependencies = [
+ "app-base",
+ "app-state",
+ "app-ui-kit",
+ "chrono",
+ "gpui-kit",
+ "graph",
+ "log",
+ "mail",
+ "store",
+ "teams-core",
+ "tokio",
+ "url",
 ]
 
 [[package]]
