@@ -603,7 +603,8 @@ impl Switcher {
         } else if let Some(message) = message_index.and_then(|index| self.messages.get(index)) {
             cx.emit(SwitcherEvent::PickMessage(message.jump.clone()));
         } else if let Some(hit) = self.mail_index().map(|index| self.mail_hits[index].clone()) {
-            super::switcher_mail::pick(&self.app.clone(), hit, cx); // fork: mail
+            // fork: mail
+            super::switcher_mail::pick(&self.app.clone(), hit, cx);
         } else if self.message_search.is_none() {
             cx.emit(SwitcherEvent::Close);
         }

@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
     include_str!("migrations/0002_drafts.sql"),
     include_str!("migrations/0003_files.sql"),
+    include_str!("migrations/0004_reply_to.sql"),
 ];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_LISTED_SENDERS: usize = 3;
@@ -145,6 +146,8 @@ pub struct MessageDetail {
     pub high_importance: bool,
     pub is_draft: bool,
     pub web_link: Option<String>,
+    /// Where answers go when the sender asked; empty: to the sender.
+    pub reply_to: Vec<MailAddress>,
 }
 
 /// What a page of changes did to the folder.
@@ -189,7 +192,8 @@ pub(crate) fn parse_address_lines(text: &str) -> Vec<MailAddress> {
 }
 
 const DETAIL_COLUMNS: &str = "id, folder_id, conv_key, subject, preview, sender_name, sender_address,
-    to_list, cc_list, received, is_read, flagged, has_attachments, importance = 2, is_draft, web_link";
+    to_list, cc_list, received, is_read, flagged, has_attachments, importance = 2, is_draft, web_link,
+    reply_to_list";
 
 fn detail_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageDetail> {
     Ok(MessageDetail {
@@ -211,6 +215,7 @@ fn detail_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageDetail> {
         high_importance: row.get(13)?,
         is_draft: row.get(14)?,
         web_link: row.get(15)?,
+        reply_to: parse_address_lines(&row.get::<_, String>(16)?),
     })
 }
 
@@ -887,13 +892,14 @@ pub(crate) fn upsert_message(
         .prepare_cached(
             "INSERT INTO messages (id, folder_id, conv_key, subject, preview, sender_name,
                  sender_address, to_list, cc_list, received, is_read, flagged, has_attachments,
-                 importance, is_draft, web_link, seen_round)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 importance, is_draft, web_link, seen_round, reply_to_list)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                 ?18)
              ON CONFLICT(id) DO UPDATE SET folder_id = ?2, conv_key = ?3, subject = ?4,
                  preview = ?5, sender_name = ?6, sender_address = ?7, to_list = ?8, cc_list = ?9,
                  received = ?10, is_read = ?11, flagged = ?12, has_attachments = ?13,
                  importance = ?14, is_draft = ?15, web_link = ?16,
-                 seen_round = COALESCE(?17, seen_round)",
+                 seen_round = COALESCE(?17, seen_round), reply_to_list = ?18",
         )?
         .execute(params![
             message.id,
@@ -913,6 +919,7 @@ pub(crate) fn upsert_message(
             message.is_draft,
             message.web_link,
             round,
+            address_lines(&message.reply_to),
         ])?;
     let rowid: i64 = transaction
         .prepare_cached("SELECT rowid FROM messages WHERE id = ?1")?
@@ -1129,6 +1136,7 @@ pub(crate) mod mail_store_tests {
             importance: Importance::Normal,
             is_draft: false,
             web_link: None,
+            reply_to: Vec::new(),
         }
     }
 

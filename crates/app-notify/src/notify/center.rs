@@ -57,9 +57,6 @@ use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
-
-#[path = "center/mail_toast.rs"]
-mod mail_toast; // fork: mail
 use crate::org_watch::OrgMessage;
 use crate::own_status;
 use crate::runtime;
@@ -67,6 +64,9 @@ use crate::settings_section::SettingsSection;
 use crate::single_instance;
 use crate::views::app_hooks;
 use app_base::notify::wake::{self, Waker};
+
+#[path = "center/mail_toast.rs"]
+mod mail_toast; // fork: mail
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
@@ -2432,8 +2432,8 @@ impl NotificationCenter {
     }
 
     pub fn activate(&mut self, id: u64, cx: &mut Context<Self>) {
+        // fork: mail (a mail toast opens Mail): `|| self.activate_mail(id, cx)`
         if self.is_dismissed(id) || self.activate_mail(id, cx) {
-            // fork: mail (a mail toast opens Mail)
             return;
         }
         if let Some((org, conversation_id)) = self

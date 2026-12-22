@@ -30,7 +30,7 @@ const IMMUTABLE_IDS: &str = r#"IdType="ImmutableId""#;
 const PAGE_SIZE_PREFERENCE: &str = "odata.maxpagesize=50";
 const HTML_BODY_PREFERENCE: &str = r#"outlook.body-content-type="html""#;
 /// Header fields of a list row. No body: that is fetched when a message opens.
-const MESSAGE_FIELDS: &str = "id,conversationId,subject,bodyPreview,from,toRecipients,ccRecipients,receivedDateTime,isRead,flag,hasAttachments,importance,parentFolderId,webLink,isDraft";
+const MESSAGE_FIELDS: &str = "id,conversationId,subject,bodyPreview,from,toRecipients,ccRecipients,receivedDateTime,isRead,flag,hasAttachments,importance,parentFolderId,webLink,isDraft,replyTo";
 const FOLDER_FIELDS: &str =
     "id,displayName,parentFolderId,childFolderCount,unreadItemCount,totalItemCount";
 
@@ -121,6 +121,8 @@ pub struct MailMessage {
     pub importance: Importance,
     pub is_draft: bool,
     pub web_link: Option<String>,
+    /// Where answers go when the sender asked (mailing lists); empty: to the sender.
+    pub reply_to: Vec<MailAddress>,
 }
 
 /// An entry of a delta page: a message added or changed in the folder, or one that left it
@@ -214,7 +216,15 @@ impl Graph {
                 )
             })
             .collect();
-        let answers = self.session().batch(&requests, &Self::mail_scope()).await?;
+        // One at a time: a batch runs its requests at once, past Mail's limit of 3.
+        let mut answers = Vec::with_capacity(requests.len());
+        for request in requests {
+            answers.extend(
+                self.session()
+                    .batch(&[request], &Self::mail_scope())
+                    .await?,
+            );
+        }
         let mut found = Vec::new();
         for (folder, answer) in WELL_KNOWN_FOLDERS.iter().zip(answers) {
             if answer.is_success() {
@@ -740,6 +750,7 @@ pub fn parse_message(item: &Value) -> Option<MailMessage> {
         from: item.get("from").and_then(address),
         to: addresses(item, "toRecipients"),
         cc: addresses(item, "ccRecipients"),
+        reply_to: addresses(item, "replyTo"),
         received,
         is_read: item.get("isRead").and_then(Value::as_bool).unwrap_or(true),
         flagged: item.pointer("/flag/flagStatus").and_then(Value::as_str) == Some("flagged"),

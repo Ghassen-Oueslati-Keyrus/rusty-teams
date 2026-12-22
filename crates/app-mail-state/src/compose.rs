@@ -23,6 +23,8 @@ const SERVER_SAVE_DELAY: Duration = Duration::from_secs(5);
 /// Undo send, unless the setting says otherwise.
 pub const DEFAULT_UNDO_SEND: u32 = 10;
 /// Choices of the undo send setting, in seconds; 0 turns it off.
+/// How often a send waiting for an Outlook save looks again.
+const SEND_RECHECK: Duration = Duration::from_millis(250);
 pub const UNDO_SEND_CHOICES: [u32; 5] = [0, 5, 10, 20, 30];
 /// Outlook's usual size limit of a message, for one file.
 pub const MAX_FILE_BYTES: usize = 35 * 1024 * 1024;
@@ -61,6 +63,8 @@ pub struct ComposeSession {
 struct Sending {
     local_id: String,
     until: Instant,
+    /// The request has left: Undo can no longer take it back.
+    in_flight: bool,
     _timer: Task<()>,
 }
 
@@ -72,7 +76,8 @@ pub(crate) struct ComposeSlot {
     server_save: Option<Task<()>>,
     server_saving: bool,
     server_again: bool,
-    sending: Option<Sending>,
+    /// Mail waiting out undo send or being sent, oldest first. Each goes on its own.
+    sending: Vec<Sending>,
     /// Drafts kept on this device, by the conversation they answer.
     drafts_by_conv: HashMap<String, String>,
     me: Vec<String>,
@@ -109,7 +114,7 @@ impl MailState {
 
     /// Seconds left before the mail waiting out undo send goes.
     pub fn sending_in(&self) -> Option<u64> {
-        let sending = self.compose.sending.as_ref()?;
+        let sending = self.undoable()?;
         Some(
             sending
                 .until
@@ -117,6 +122,15 @@ impl MailState {
                 .as_secs()
                 + 1,
         )
+    }
+
+    /// The newest mail Undo can still take back.
+    fn undoable(&self) -> Option<&Sending> {
+        self.compose
+            .sending
+            .iter()
+            .rev()
+            .find(|sending| !sending.in_flight)
     }
 
     /// The draft kept for conversation `conv_key`, if any.
@@ -702,14 +716,23 @@ impl MailState {
         self.compose.local_save = None;
         self.compose.server_save = None;
         // Written before the wait: closing Mail now keeps it as a draft, not sent.
-        if let Some(store) = self.store.clone() {
+        // The send reads the draft from the database: it waits for this save.
+        let saved = self.store.clone().map(|store| {
             let draft = open.draft.clone();
             cx.background_spawn(async move { store.save_local_draft(&draft) })
-                .detach();
-        }
+        });
         let timer = cx.spawn({
             let local_id = local_id.clone();
             async move |this, cx| {
+                if let Some(Err(error)) = match saved {
+                    Some(saved) => Some(saved.await),
+                    None => None,
+                } {
+                    log::warn!(
+                        "mail: a draft was not saved before sending: {}",
+                        error_kind(&error)
+                    );
+                }
                 if seconds > 0 {
                     cx.background_executor()
                         .timer(Duration::from_secs(u64::from(seconds)))
@@ -718,9 +741,10 @@ impl MailState {
                 this.update(cx, |this, cx| this.deliver(local_id, cx)).ok();
             }
         });
-        self.compose.sending = Some(Sending {
+        self.compose.sending.push(Sending {
             local_id,
             until,
+            in_flight: false,
             _timer: timer,
         });
         self.tick_sending(cx);
@@ -735,7 +759,7 @@ impl MailState {
                 let waiting = this
                     .update(cx, |this, cx| {
                         cx.notify();
-                        this.compose.sending.is_some()
+                        this.undoable().is_some()
                     })
                     .unwrap_or(false);
                 if !waiting {
@@ -748,9 +772,15 @@ impl MailState {
 
     /// Takes the mail back while it waits to send, and opens it again.
     pub fn undo_send(&mut self, cx: &mut Context<Self>) {
-        let Some(sending) = self.compose.sending.take() else {
+        let Some(index) = self
+            .compose
+            .sending
+            .iter()
+            .rposition(|sending| !sending.in_flight)
+        else {
             return;
         };
+        let sending = self.compose.sending.remove(index);
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -772,26 +802,40 @@ impl MailState {
     }
 
     fn deliver(&mut self, local_id: String, cx: &mut Context<Self>) {
-        if self
+        let Some(index) = self
             .compose
             .sending
-            .as_ref()
-            .is_none_or(|sending| sending.local_id != local_id)
-        {
+            .iter()
+            .position(|sending| sending.local_id == local_id && !sending.in_flight)
+        else {
             return;
-        }
+        };
         let Some(store) = self.store.clone() else {
             return;
         };
+        if self.compose.server_saving {
+            // An Outlook save is running: sending now would upload its files twice.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SEND_RECHECK).await;
+                this.update(cx, |this, cx| this.deliver(local_id, cx)).ok();
+            })
+            .detach();
+            return;
+        }
+        self.compose.sending[index].in_flight = true;
+        cx.notify();
         if self.mode.demo {
             let me = self.me_address();
-            let delivering = cx.background_spawn(async move {
-                mail::deliver_locally(&store, &local_id, &me, Utc::now())
+            let delivering = cx.background_spawn({
+                let local_id = local_id.clone();
+                async move { mail::deliver_locally(&store, &local_id, &me, Utc::now()) }
             });
             cx.spawn(async move |this, cx| {
                 let delivered = delivering.await;
                 this.update(cx, |this, cx| {
-                    this.compose.sending = None;
+                    this.compose
+                        .sending
+                        .retain(|sending| sending.local_id != local_id);
                     if let Err(error) = delivered {
                         log::warn!("mail: demo send failed: {}", error_kind(&error));
                     }
@@ -816,7 +860,9 @@ impl MailState {
         cx.spawn(async move |this, cx| {
             let outcome = sending.await;
             this.update(cx, |this, cx| {
-                this.compose.sending = None;
+                this.compose
+                    .sending
+                    .retain(|sending| sending.local_id != local_id);
                 this.sent(local_id, outcome, cx);
             })
             .ok();

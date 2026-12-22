@@ -91,14 +91,17 @@ pub async fn send_draft<A: MailApi>(
         store.set_draft_state(local_id, DraftState::Failed)?;
         return Ok(SendOutcome::NotSent(ApiError::Unexpected));
     };
+    // From here the outcome is unknown until the answer comes: a quit or a crash now leaves
+    // the draft marked so, never as one to send again.
+    store.set_draft_state(local_id, DraftState::Unknown)?;
     match api.send_draft(&server_id).await {
         Ok(()) => {
             store.remove_local_draft(local_id)?;
             Ok(SendOutcome::Sent)
         }
-        // The request may have reached Outlook before the answer was lost.
-        Err(ApiError::Offline { .. }) => {
-            store.set_draft_state(local_id, DraftState::Unknown)?;
+        // The request may have reached Outlook before the answer was lost; a server error
+        // (a gateway timeout, say) may come after Exchange took it.
+        Err(ApiError::Offline { .. } | ApiError::Refused { status: 500..=599 }) => {
             Ok(SendOutcome::Unknown)
         }
         Err(error) => {
@@ -158,6 +161,7 @@ pub fn deliver_locally(
         importance: graph::Importance::Normal,
         is_draft: false,
         web_link: None,
+        reply_to: Vec::new(),
     };
     store.apply_changes(&sent, &[MailChange::Upsert(message.clone())], None)?;
     store.set_body(
@@ -356,6 +360,20 @@ mod outbox_tests {
         assert_eq!(sends(&outlook), 1, "sent once, not retried");
         // A restart does not send it either.
         assert_eq!(store.hold_interrupted_sends().unwrap(), 0);
+        assert_eq!(
+            store.local_draft("local-1").unwrap().unwrap().state,
+            DraftState::Unknown
+        );
+    }
+
+    #[test]
+    fn a_server_error_on_send_is_an_unknown_outcome() {
+        let store = MailStore::open_in_memory().unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        *outlook.send_answer.lock().unwrap() = Some(Err(ApiError::Refused { status: 504 }));
+        let outcome = block_on(send_draft(&outlook, &store, "local-1", None)).unwrap();
+        assert_eq!(outcome, SendOutcome::Unknown);
         assert_eq!(
             store.local_draft("local-1").unwrap().unwrap().state,
             DraftState::Unknown

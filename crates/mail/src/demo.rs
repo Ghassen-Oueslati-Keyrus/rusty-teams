@@ -352,6 +352,7 @@ fn to_message(seed: &Seed, now: DateTime<Utc>) -> MailMessage {
         },
         is_draft: seed.folder == "drafts",
         web_link: None,
+        reply_to: Vec::new(),
     }
 }
 
@@ -435,6 +436,7 @@ pub fn seed(store: &MailStore, now: DateTime<Utc>, bulk: usize) -> Result<()> {
                 importance: Importance::Normal,
                 is_draft: false,
                 web_link: None,
+                reply_to: Vec::new(),
             })
         })
         .collect();

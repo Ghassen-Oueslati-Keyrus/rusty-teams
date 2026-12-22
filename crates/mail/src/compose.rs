@@ -94,11 +94,15 @@ pub fn reply_recipients(kind: ComposeKind, original: &MessageDetail, me: &[Strin
                     push_unique(&mut recipients.to, address, me, &[]);
                 }
             } else {
-                push_unique(&mut recipients.to, &original.from, me, &[]);
+                for address in answer_to(original) {
+                    push_unique(&mut recipients.to, address, me, &[]);
+                }
             }
         }
         ComposeKind::ReplyAll => {
-            push_unique(&mut recipients.to, &original.from, me, &[]);
+            for address in answer_to(original) {
+                push_unique(&mut recipients.to, address, me, &[]);
+            }
             for address in &original.to {
                 push_unique(&mut recipients.to, address, me, &[]);
             }
@@ -109,6 +113,15 @@ pub fn reply_recipients(kind: ComposeKind, original: &MessageDetail, me: &[Strin
         }
     }
     recipients
+}
+
+/// The sender's Reply-To when it names someone, else the sender, as Outlook answers.
+fn answer_to(original: &MessageDetail) -> Vec<&MailAddress> {
+    if original.reply_to.is_empty() {
+        vec![&original.from]
+    } else {
+        original.reply_to.iter().collect()
+    }
 }
 
 /// Prefixes Outlook and other mail apps put before a subject, compared without case.
@@ -308,6 +321,7 @@ mod compose_tests {
             high_importance: false,
             is_draft: false,
             web_link: None,
+            reply_to: Vec::new(),
         }
     }
 
@@ -323,6 +337,16 @@ mod compose_tests {
         let recipients = reply_recipients(ComposeKind::Reply, &message, &[ME.into()]);
         assert_eq!(names(&recipients.to), ["Ada"]);
         assert!(recipients.cc.is_empty());
+    }
+
+    #[test]
+    fn answers_go_to_the_reply_to_address_when_the_sender_names_one() {
+        let mut message = original("Ada", &["Grace", "List"], &[]);
+        message.reply_to = vec![person("List")];
+        let reply = reply_recipients(ComposeKind::Reply, &message, &[ME.into()]);
+        assert_eq!(names(&reply.to), ["List"]);
+        let all = reply_recipients(ComposeKind::ReplyAll, &message, &[ME.into()]);
+        assert_eq!(names(&all.to), ["List", "Grace"]);
     }
 
     #[test]

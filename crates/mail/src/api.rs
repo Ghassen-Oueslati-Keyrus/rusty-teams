@@ -284,13 +284,20 @@ impl MailApi for Graph {
 pub struct Limited<A> {
     inner: Arc<A>,
     permits: Arc<Semaphore>,
+    /// Throttled: no mail request leaves before this.
+    paused_until: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
+
+/// The pause after a throttled answer that named no wait. The session has already retried a
+/// 429 with its `Retry-After` up to three times by then.
+pub const THROTTLE_PAUSE: Duration = Duration::from_secs(60);
 
 impl<A> Clone for Limited<A> {
     fn clone(&self) -> Self {
         Limited {
             inner: self.inner.clone(),
             permits: self.permits.clone(),
+            paused_until: self.paused_until.clone(),
         }
     }
 }
@@ -300,6 +307,7 @@ impl<A: MailApi> Limited<A> {
         Limited {
             inner: Arc::new(inner),
             permits: Arc::new(Semaphore::new(MAX_MAIL_REQUESTS)),
+            paused_until: Arc::default(),
         }
     }
 
@@ -316,7 +324,26 @@ impl<A: MailApi> Limited<A> {
             .acquire()
             .await
             .map_err(|_| ApiError::Unexpected)?;
-        call(self.inner.clone()).await
+        let now = std::time::Instant::now();
+        let paused = *self
+            .paused_until
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(until) = paused.filter(|until| *until > now) {
+            return Err(ApiError::Throttled {
+                retry_after: Some(until - now),
+            });
+        }
+        let answer = call(self.inner.clone()).await;
+        if let Err(ApiError::Throttled { retry_after }) = &answer {
+            let until = std::time::Instant::now() + retry_after.unwrap_or(THROTTLE_PAUSE);
+            log::info!("mail: throttled, pausing mail requests");
+            *self
+                .paused_until
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(until);
+        }
+        answer
     }
 }
 

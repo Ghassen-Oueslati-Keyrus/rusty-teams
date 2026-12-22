@@ -29,13 +29,14 @@ use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
+use super::shortcuts::OpenMail; // fork: mail
 use super::shortcuts::{
     ClearChatFilters, DeclineCall, FilterMeetingChats, FilterMutedChats, FilterNonMeetingChats,
     FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest,
     NextConversation, OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab,
-    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenMail, OpenSaved, OpenSettings,
-    PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall,
-    StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
+    OpenChatFilter, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat,
+    PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall,
+    ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
     push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
@@ -381,12 +382,12 @@ impl AppShell {
     pub(crate) fn mail_slot(&self) -> &crate::mail_shell::MailSlot {
         &self.mail
     }
-    // fork: mail end
 
     #[cfg(test)]
     pub(crate) fn sidebar_for_tests(&self) -> &Entity<SidebarView> {
-        &self.sidebar // fork: mail
+        &self.sidebar
     }
+    // fork: mail end
 
     #[cfg(test)]
     pub(crate) fn switcher_open(&self) -> bool {

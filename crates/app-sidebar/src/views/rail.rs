@@ -286,6 +286,7 @@ impl Render for RailView {
         } else {
             None
         };
+        // fork: mail (mut items)
         let mut items = rail_items(
             activity_unread,
             unread_chats as usize,

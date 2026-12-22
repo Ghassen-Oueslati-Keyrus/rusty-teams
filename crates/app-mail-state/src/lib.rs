@@ -389,15 +389,25 @@ impl MailState {
         let (Some(store), Some(api)) = (self.store.clone(), self.api.clone()) else {
             return;
         };
-        let key = folder.clone().unwrap_or_default();
-        if !self.syncing.insert(key.clone()) {
+        // One sync per folder at a time: two rounds of one folder would sweep each other's
+        // messages. "" stands for the Inbox while its id is not known yet.
+        let inbox = self.well_known_id(WellKnownFolder::Inbox);
+        let is_inbox = folder.is_none() || folder == inbox;
+        let resolved = folder.clone().or_else(|| inbox.clone());
+        if resolved
+            .as_ref()
+            .is_some_and(|id| self.syncing.contains(id))
+            || (is_inbox && self.syncing.contains(""))
+        {
             return;
         }
-        if folder.is_none() {
-            // The Inbox id is known once the folders are; syncing it shows on the list too.
-            if let Some(inbox) = self.well_known_id(WellKnownFolder::Inbox) {
-                self.syncing.insert(inbox);
-            }
+        let key = folder.clone().unwrap_or_default();
+        self.syncing.insert(key.clone());
+        if folder.is_none()
+            && let Some(inbox) = inbox
+        {
+            // Syncing it shows on the list too.
+            self.syncing.insert(inbox);
         }
         cx.notify();
         let refresh_folders = !self.folders_synced;
@@ -883,6 +893,10 @@ impl MailState {
     fn replay_now(&mut self, cx: &mut Context<Self>) {
         self.replay = None;
         self.replay_at = None;
+        // Read-only: changes queued in an earlier run stay queued.
+        if self.mode.read_only {
+            return;
+        }
         let (Some(store), Some(api)) = (self.store.clone(), self.api.clone()) else {
             return;
         };

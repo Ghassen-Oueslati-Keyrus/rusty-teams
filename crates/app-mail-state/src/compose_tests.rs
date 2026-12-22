@@ -272,3 +272,35 @@ fn an_answer_closes_with_its_conversation_and_comes_back_with_it(cx: &mut TestAp
         assert_eq!(compose.draft.kind, ComposeKind::Reply);
     });
 }
+
+#[gpui_kit::test]
+fn a_second_send_inside_undo_send_does_not_cancel_the_first(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let before = sent_count(&mail, cx);
+    let source = newest(&mail, cx);
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::Reply, Some(source.clone()), cx)
+    });
+    write(&mail, "First", cx);
+    mail.update(cx, |mail, cx| mail.send_compose(false, cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::ReplyAll, Some(source), cx)
+    });
+    write(&mail, "Second", cx);
+    mail.update(cx, |mail, cx| mail.send_compose(false, cx));
+    cx.run_until_parked();
+    // Undo takes back the newest only.
+    mail.update(cx, |mail, cx| mail.undo_send(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| mail.read(cx).compose().unwrap().draft.body_text.clone()),
+        "Second"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    assert_eq!(sent_count(&mail, cx), before + 1, "the first one went");
+    assert!(cx.update(|cx| mail.read(cx).sending_in().is_none()));
+}
