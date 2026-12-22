@@ -1,6 +1,7 @@
 mod cache_commands;
 mod chat_commands;
 mod mail_access; // fork: mail
+mod mail_sync; // fork: mail
 mod target;
 
 use std::path::PathBuf;
@@ -88,6 +89,12 @@ enum Command {
     /// Whether the session's tokens reach Outlook mail. Read-only: prints granted or not and
     /// the HTTP status, never a token, an address or a count.
     MailAccess,
+    /// Read-only run of the mail sync into a throwaway database. Prints counts and timings only.
+    MailSync {
+        /// A word to search the local copy for afterwards; only the hit count is printed.
+        #[arg(long)]
+        search: Option<String>,
+    },
 }
 
 async fn run(arguments: Arguments) -> BoxedResult<()> {
@@ -142,6 +149,7 @@ async fn run(arguments: Arguments) -> BoxedResult<()> {
             chat_commands::watch(graph, database, chat.as_deref()).await?
         }
         Command::MailAccess => mail_access::check(&graph).await?, // fork: mail
+        Command::MailSync { search } => mail_sync::check(graph, search.as_deref()).await?, // fork: mail
     }
     eprintln!("done in {} ms", started.elapsed().as_millis());
     Ok(())
