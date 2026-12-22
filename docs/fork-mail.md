@@ -45,7 +45,7 @@ each, and one `open_mail` shortcut label).
 | `crates/graph/src/mail.rs` | Graph mail calls: folders, delta pages, older pages, bodies, read/flag/move, reply/reply-all/forward and new drafts, draft updates, attachments (upload session above 3 MB, to Outlook hosts only), send. `Mail.ReadWrite` for everything but send, which asks for `Mail.Send`; immutable ids on every request. |
 | `crates/mail/` | Mail data without UI: `mail.sqlite3` with its own migrations, delta sync, the `MailApi` trait and its 3-request limit. Not in the prompt's crate list: it keeps the database and sync testable without GPUI. |
 | `crates/cli/src/mail_access.rs` | Read-only check: Inbox unread count with `Mail.ReadWrite`, a `Mail.Send` token without sending. Prints granted or not, HTTP status and Graph's error code only. |
-| `crates/cli/src/mail_sync.rs` | Read-only sync of the Inbox into a throwaway database. Prints counts and timings only. |
+| `crates/cli/src/mail_sync.rs` | Read-only sync of the Inbox into a throwaway database, Outlook search, one message's files. Prints counts and timings only. `--draft-to ADDRESS` also saves a test draft with a file through the app's draft code, checks it in Outlook and discards it (to Deleted Items); nothing is sent. |
 | `crates/mail/src/demo.rs` | Invented mailbox for `--demo`: folders, threads, a newsletter, an empty folder; `RUSTY_TEAMS_MAIL_DEMO_BULK=10000` adds bulk Inbox mail for scale tests; `RUSTY_TEAMS_MAIL_DEMO_STATUS=offline` or `failed` shows that banner, for screenshots (the demo has no network to lose). |
 | `crates/app-mail-state/` | The Mail entity above `AppState`, made on first open: opens the database off the UI thread, polls (60 s shown, 5 min hidden, at once on open and back online), keyset paging, threads, an LRU of 40 prepared bodies. `body.rs` sanitizes and lays out bodies off the UI thread and blocks web pictures. |
 | `crates/app-mail/` | The Mail page: folder pane, `uniform_list` message list, reading pane. Folds to two columns below 980 px and one below 640 px. |
@@ -231,18 +231,31 @@ fastest of 3:
 Taken on 22 Dec 2026 at `1066120c` on the same machine as the baseline, release builds,
 `--demo`, Xvfb with software Vulkan.
 
-The machine was slower in the afternoon than in the morning: upstream's own binary went from
-416 to 532 ms first paint. So the before/after comparison is an A/B run in the same hour,
-upstream `015d88b` against the fork, alternating (upstream, fork, upstream, fork) for 10 runs
-of each side (`scripts/fork-mail-bench.py --runs 5 --idle 30`, twice per side). Raw runs are in
-`target/fork-mail-bench/ab-*.json`.
+The comparison is an A/B run on the same machine in the same hour. Upstream `015d88b` and
+the fork were both built from scratch, non-incrementally (`CARGO_INCREMENTAL=0`, a fresh
+target folder), and each binary was fully loaded into the page cache before every run. The
+runs alternated (upstream, fork, upstream, fork) for 10 runs of each side:
+`scripts/fork-mail-bench.py --runs 5 --idle 30`, twice per side. Raw runs are in
+`target/fork-mail-bench/clean-*.json`.
 
 | Limit | Upstream | Fork | Change | Verdict |
 |---|---|---|---|---|
-| Cold start within 3 % (first paint, median) | 532.4 ms | 543.4 ms | +2.0 % | met |
-| Idle memory +5 MB (RSS after 45 s, Mail never opened) | 356.1 MB | 362.6 MB | +6.5 MB | **missed**, see below |
-| Idle CPU, no increase (30 s of the demo scene) | 165.2 % | 154.2 % | none (noise is about 5 %) | met |
-| Scroll 8 ms (chat views, longest prepaint to paint) | 10.9 ms | 11.4 ms | within noise | as upstream; software rendering |
+| Cold start within 3 % (first paint, median) | 455.9 ms | 444.6 ms | −2.5 % | met |
+| Idle memory +5 MB (RSS after 45 s, Mail never opened) | 368.4 MB | 365.5 MB | −2.9 MB (noise) | met |
+| Idle CPU, no increase (30 s of the demo scene) | 146.9 % | 142.5 % | none | met |
+| Scroll 8 ms (chat views, longest prepaint to paint) | 10.2 ms | 10.2 ms | none | as upstream; software rendering |
+
+Why the builds must match. The first A/B compared incremental release builds and showed the
+fork 6.5 MB over upstream. A page-level look at `/proc/<pid>/pagemap` found the extra resident
+memory in code pages of crates Mail never runs at idle (tokio, zbus, image decoders). The cause
+is layout, not Mail:
+
+- The release profile has `incremental = true`, so code layout follows build history, and
+  the kernel maps cached code pages around each fault.
+- Built cleanly, the fork maps 6.3 MB less of its binary than upstream in a single pairing,
+  and ends 2.9 MB under it over 10 runs.
+- The page cache state of the binary also matters: the same file mapped 85 MB when partly
+  cached and 93 MB when fully cached. The bench now loads the whole binary first.
 
 Mail itself, with 10,000 bulk demo messages (`--mail`, 7 runs, medians; raw runs in
 `target/fork-mail-bench/after-1066120c.json`):
@@ -279,18 +292,6 @@ Click to list, reply and typing, in the app (`--mail --mail-bulk 0 --runs 5 --id
 
 On the 10k demo the list takes 1.9 s on first open, because the demo writes 10,000 messages
 into a fresh database first. A real cached mailbox skips that: the 2.2 ms above.
-
-**Idle memory, missed.** By mapping (`/proc/<pid>/smaps`, one run of each after 40 s):
-
-- The binary's code pages: +6.4 MB (55 to 60 MB mapped from the file).
-- Anonymous memory: +0.9 to +2.6 MB. Two runs of the same binary differ by up to 1 MB.
-- Heap: +0.3 MB.
-
-Mail does not run at startup: no entity, no database and no thread before it opens. The
-growth is clean code pages of a binary 4.9 MB larger. Startup code now sits among Mail's
-code, so it touches more pages. The kernel shares these pages with the page cache and drops
-them under memory pressure, but RSS counts them. Not fixed: the only fix would be moving
-Mail out of the binary.
 
 ## Findings
 

@@ -26,6 +26,10 @@ CPU is the cost of that scene under software rendering. Compare it only with the
   chat composer before Mail opens. `--mail-bulk 0` measures the list time on the small demo
   mailbox instead of 10,000 messages.
 
+Compare binaries built the same way: the release profile builds incrementally, and an
+incremental build lays out code by its history, which alone moves idle memory by several MB.
+Build both with CARGO_INCREMENTAL=0 into a fresh target folder.
+
 A first warm-up run is discarded. Prints the median and the range of the other runs.
 Absolute times are those of software rendering; compare numbers taken with the same method.
 """
@@ -200,6 +204,9 @@ def one_run(binary, idle, display, mail=False, bulk=10000):
     if mail:
         environment["RUSTY_TEAMS_MAIL_DEMO_BULK"] = str(bulk)
         environment["RUSTY_TEAMS_DEBUG_LOG"] = "1"
+    # The whole binary in the page cache first: the kernel maps cached pages around each code
+    # fault, so a partly cached binary shows less resident memory than a fully cached one.
+    subprocess.run(["cat", binary], stdout=subprocess.DEVNULL, check=False)
     errors = open(os.path.join(home, "stderr.log"), "w")
     started = time.monotonic()
     app = subprocess.Popen(

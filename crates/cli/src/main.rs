@@ -91,9 +91,12 @@ enum Command {
     MailAccess,
     /// Read-only run of the mail sync into a throwaway database. Prints counts and timings only.
     MailSync {
-        /// A word to search the local copy for afterwards; only the hit count is printed.
+        /// A word to search the local copy and Outlook for; only hit counts are printed.
         #[arg(long)]
         search: Option<String>,
+        /// Also save a test draft to this address, check it, and discard it. Nothing is sent.
+        #[arg(long)]
+        draft_to: Option<String>,
     },
 }
 
@@ -149,7 +152,9 @@ async fn run(arguments: Arguments) -> BoxedResult<()> {
             chat_commands::watch(graph, database, chat.as_deref()).await?
         }
         Command::MailAccess => mail_access::check(&graph).await?, // fork: mail
-        Command::MailSync { search } => mail_sync::check(graph, search.as_deref()).await?, // fork: mail
+        Command::MailSync { search, draft_to } => {
+            mail_sync::check(graph, search.as_deref(), draft_to.as_deref()).await? // fork: mail
+        }
     }
     eprintln!("done in {} ms", started.elapsed().as_millis());
     Ok(())

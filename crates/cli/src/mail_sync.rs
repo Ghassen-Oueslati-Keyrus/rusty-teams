@@ -2,18 +2,25 @@
 //! Fork only: see `docs/fork-mail.md`.
 //!
 //! It syncs the folder list and the Inbox into a throwaway mail database, loads one older page
-//! and one body, and searches the local copy. It changes nothing on the server and prints only
-//! counts, timings and error kinds: never a subject, an address or a body.
+//! and one body, searches the local copy and Outlook, and lists the files of one message with
+//! files (and fetches one). It changes nothing on the server and prints only counts, timings and
+//! error kinds: never a subject, an address or a body.
+//!
+//! `--draft-to ADDRESS` is the one write, and only on request: it saves a new draft to that
+//! address with a small text file through the app's own draft code, checks Outlook's copy, then
+//! discards it as Outlook's Discard does (to Deleted Items). Nothing is sent.
 
 use std::time::Instant;
 
 use chrono::Utc;
+use graph::MailAddress;
 use graph::{Graph, WellKnownFolder};
-use mail::{Limited, MailApi, MailStore, SyncConfig};
+use mail::compose::ComposeKind;
+use mail::{DraftFile, Limited, LocalDraft, MailApi, MailStore, SyncConfig};
 
 use crate::BoxedResult;
 
-pub async fn check(graph: Graph, word: Option<&str>) -> BoxedResult<()> {
+pub async fn check(graph: Graph, word: Option<&str>, draft_to: Option<&str>) -> BoxedResult<()> {
     let folder = tempfile_dir()?;
     let path = folder.join(mail::MAIL_DATABASE_FILE);
     let store = MailStore::open(&path)?;
@@ -127,8 +134,127 @@ pub async fn check(graph: Graph, word: Option<&str>) -> BoxedResult<()> {
             started.elapsed().as_micros()
         );
     }
+    if let Some(word) = word {
+        let started = Instant::now();
+        match api
+            .search(None, &format!("\"{}\"", word.replace('"', "")))
+            .await
+        {
+            Ok(found) => println!(
+                "outlook search {} hits ({} ms)",
+                found.len(),
+                started.elapsed().as_millis()
+            ),
+            Err(error) => println!("outlook search failed: {error}"),
+        }
+    }
+
+    files(&api, &store, &inbox).await?;
+
+    if let Some(address) = draft_to {
+        draft(&api, &store, address).await?;
+    }
+
     drop(store);
     std::fs::remove_dir_all(&folder)?;
+    Ok(())
+}
+
+/// The files of the newest cached message that has some: the list, `cid:` pictures among them,
+/// and the bytes of one file.
+async fn files<A: MailApi>(api: &A, store: &MailStore, inbox: &str) -> BoxedResult<()> {
+    let rows = store.list(inbox, None, 200, false, false)?;
+    let Some(row) = rows.iter().find(|row| row.has_attachments) else {
+        println!("files          no cached message with files");
+        return Ok(());
+    };
+    let started = Instant::now();
+    let list = match api.attachments(&row.key).await {
+        Ok(list) => list,
+        Err(error) => {
+            println!("files          failed: {error}");
+            return Ok(());
+        }
+    };
+    println!(
+        "files          {} files, {} inline, {} with a content id ({} ms)",
+        list.len(),
+        list.iter().filter(|file| file.is_inline).count(),
+        list.iter().filter(|file| file.content_id.is_some()).count(),
+        started.elapsed().as_millis()
+    );
+    if let Some(file) = list.iter().min_by_key(|file| file.size) {
+        let started = Instant::now();
+        match api.attachment_bytes(&row.key, &file.id).await {
+            Ok(bytes) => println!(
+                "file bytes     {} bytes, listed as {} ({} ms)",
+                bytes.len(),
+                file.size,
+                started.elapsed().as_millis()
+            ),
+            Err(error) => println!("file bytes     failed: {error}"),
+        }
+    }
+    Ok(())
+}
+
+async fn draft<A: MailApi>(api: &A, store: &MailStore, address: &str) -> BoxedResult<()> {
+    let local_id = "teams-probe-draft";
+    let mut draft = LocalDraft::new(local_id.into(), ComposeKind::New, Utc::now());
+    draft.to = vec![MailAddress {
+        name: String::new(),
+        address: address.to_owned(),
+    }];
+    draft.subject = "Rusty Teams probe draft, safe to delete".into();
+    draft.body_text = "A test draft from teams-probe. It is discarded at once.".into();
+    draft.body_html = format!("<p>{}</p>", draft.body_text);
+    store.save_local_draft(&draft)?;
+    let file = DraftFile {
+        local_id: "teams-probe-file".into(),
+        name: "probe.txt".into(),
+        content_type: "text/plain".into(),
+        size: 2048,
+        content_id: None,
+        server_id: None,
+    };
+    store.add_draft_file(local_id, &file, &[b'x'; 2048])?;
+
+    let started = Instant::now();
+    match mail::save_to_outlook(api, store, local_id, None).await {
+        Ok(Some(saved)) => println!(
+            "draft          saved to Outlook: {}, files uploaded {}/{} ({} ms)",
+            saved.is_saved(),
+            saved
+                .files
+                .iter()
+                .filter(|file| file.server_id.is_some())
+                .count(),
+            saved.files.len(),
+            started.elapsed().as_millis()
+        ),
+        Ok(None) => println!("draft          not saved"),
+        Err(error) => println!("draft          failed: {}", kind(&error)),
+    }
+    let server_id = store
+        .local_draft(local_id)?
+        .and_then(|draft| draft.server_id);
+    if let Some(server_id) = &server_id {
+        match api.attachments(server_id).await {
+            Ok(list) => println!("draft files    Outlook lists {} files", list.len()),
+            Err(error) => println!("draft files    failed: {error}"),
+        }
+    }
+    match mail::discard_draft(Some(api), store, local_id).await {
+        Ok(()) => println!(
+            "draft discard  done{}",
+            if server_id.is_some() {
+                " (moved to Deleted Items)"
+            } else {
+                ""
+            }
+        ),
+        Err(error) => println!("draft discard  failed: {}", kind(&error)),
+    }
     Ok(())
 }
 
