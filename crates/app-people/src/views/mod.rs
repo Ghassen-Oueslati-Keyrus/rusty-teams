@@ -13,8 +13,8 @@ pub mod new_meeting_dialog;
 pub mod profile_card;
 pub mod section_dialog;
 pub mod switcher;
-pub mod switcher_server;
 mod switcher_mail; // fork: mail
+pub mod switcher_server;
 pub mod transfer_picker;
 
 pub(crate) use app_ui_kit::widgets;

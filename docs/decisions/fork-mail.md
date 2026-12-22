@@ -22,6 +22,9 @@ options were on the table:
   The phase 0 check showed the Teams session gets `Mail.ReadWrite`. It does not get
   `Mail.Send` on the test tenant.
 
+Remote pictures in mail were a separate choice: load them always, as a browser would, or
+block them until asked, as Outlook does for unknown senders.
+
 For storage, the options were the chat cache (`crates/store`) or a database of Mail's own.
 Adding tables to the chat cache means adding to upstream's `MIGRATIONS`. Every upstream schema
 change would then conflict with the fork.
@@ -45,6 +48,11 @@ change would then conflict with the fork.
 - A send goes out at most once:
   - Before the request leaves, the draft is marked "outcome unknown".
   - A lost answer or a server error keeps it that way. It is never sent again by itself.
+- Message bodies are sanitized off the UI thread. Scripts, styles, forms and frames are
+  dropped, and the rest is drawn natively, not in a web view. Pictures from the web are blocked
+  by default: each shows as a placeholder until the user picks "Show pictures" for that
+  message, because a remote picture tells the sender when and where mail was read. Pictures
+  sent inside the message (`cid:`) show at once, since they come with the mail.
 - Send is offered only when a `Mail.Send` token can be had (and in `--demo`). Without it, drafts
   go to Outlook's Drafts folder and are sent from Outlook.
 - Upstream files change only in small `// fork: mail` blocks. Most of the code is in new files.
