@@ -362,6 +362,37 @@ pub fn mail_folder(folder: &str) -> String {
     format!("{GRAPH}/v1.0/me/mailFolders/{}", segment(folder))
 }
 
+pub fn mail_folders() -> String {
+    format!("{GRAPH}/v1.0/me/mailFolders")
+}
+
+pub fn mail_child_folders(folder: &str) -> String {
+    format!("{}/childFolders", mail_folder(folder))
+}
+
+pub fn mail_delta(folder: &str, fields: &str, since: &str) -> String {
+    format!(
+        "{}/messages/delta?$select={fields}&$filter=receivedDateTime%20ge%20{since}&$orderby=receivedDateTime%20desc",
+        mail_folder(folder)
+    )
+}
+
+pub fn mail_older(folder: &str, fields: &str, before: &str, top: usize) -> String {
+    format!(
+        "{}/messages?$select={fields}&$filter=receivedDateTime%20lt%20{before}&$orderby=receivedDateTime%20desc&$top={top}",
+        mail_folder(folder)
+    )
+}
+
+pub fn mail_message(message: &str) -> String {
+    format!("{GRAPH}/v1.0/me/messages/{}", segment(message))
+}
+
+pub fn mail_move(message: &str) -> String {
+    format!("{}/move", mail_message(message))
+}
+// fork: mail end
+
 #[cfg(test)]
 mod tests {
     use super::*;

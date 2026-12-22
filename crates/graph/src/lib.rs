@@ -25,7 +25,12 @@ pub use files::{
     next_expected_start, percent_done, share_id,
 };
 pub use library::DriveEntry;
-pub use mail::{MAIL_SCOPE, MAIL_SEND_SCOPE}; // fork: mail
+// fork: mail
+pub use mail::{
+    Importance, MAIL_PAGE_SIZE, MAIL_SCOPE, MAIL_SEND_SCOPE, MailAddress, MailBody, MailChange,
+    MailDeltaPage, MailFolder, MailMessage, MailUpdate, WELL_KNOWN_FOLDERS, WellKnownFolder,
+    graph_time, parse_body, parse_delta_page, parse_folders, parse_message,
+};
 pub use mailbox::{
     MailboxWorkingHours, OutlookCategory, parse_master_categories, parse_working_hours,
     working_hours_body,
