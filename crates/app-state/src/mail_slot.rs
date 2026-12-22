@@ -3,6 +3,7 @@
 //! [`AppState`].
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::*;
 
@@ -37,4 +38,57 @@ pub fn mail_unread(app: EntityId, cx: &App) -> u32 {
     cx.try_global::<MailUnread>()
         .and_then(|counts| counts.0.get(&app).copied())
         .unwrap_or(0)
+}
+
+/// A mail hit in the Ctrl+K switcher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailSwitchHit {
+    pub conv_key: String,
+    pub sender: String,
+    pub subject: String,
+    /// Matches marked with `\u{1}` and `\u{2}`, as chat snippets are.
+    pub snippet: String,
+    pub date: String,
+    pub folder: String,
+}
+
+type SearchHook = Rc<dyn Fn(String, &mut App) -> Option<Task<Vec<MailSwitchHit>>>>;
+type OpenHook = Rc<dyn Fn(MailSwitchHit, &mut App)>;
+
+/// How the switcher reaches Mail, set by the shell of each org: the switcher's crate cannot
+/// use the Mail crates.
+#[derive(Default)]
+pub struct MailSwitchHooks(HashMap<EntityId, (SearchHook, OpenHook)>);
+
+impl Global for MailSwitchHooks {}
+
+pub fn set_mail_switch_hooks(
+    app: EntityId,
+    search: impl Fn(String, &mut App) -> Option<Task<Vec<MailSwitchHit>>> + 'static,
+    open: impl Fn(MailSwitchHit, &mut App) + 'static,
+    cx: &mut App,
+) {
+    cx.default_global::<MailSwitchHooks>()
+        .0
+        .insert(app, (Rc::new(search), Rc::new(open)));
+}
+
+/// Mail matching `query`, when this org has Mail.
+pub fn search_mail_for_switcher(
+    app: EntityId,
+    query: String,
+    cx: &mut App,
+) -> Option<Task<Vec<MailSwitchHit>>> {
+    let search = cx.try_global::<MailSwitchHooks>()?.0.get(&app)?.0.clone();
+    search(query, cx)
+}
+
+pub fn open_mail_from_switcher(app: EntityId, hit: MailSwitchHit, cx: &mut App) {
+    if let Some(open) = cx
+        .try_global::<MailSwitchHooks>()
+        .and_then(|hooks| hooks.0.get(&app))
+        .map(|hooks| hooks.1.clone())
+    {
+        open(hit, cx);
+    }
 }

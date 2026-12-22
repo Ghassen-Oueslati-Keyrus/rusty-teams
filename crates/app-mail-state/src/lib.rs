@@ -7,6 +7,7 @@
 pub mod body;
 pub mod compose;
 pub mod files;
+pub mod search;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use state::notice::NoticeAction;
 
 pub use body::{BodyImage, BodyPart, ImageKind, PreparedBody};
 pub use files::{MessageFiles, download_key};
+pub use search::{OutlookSearch, SearchFilters, SearchScope, SearchSince, switcher_search};
 
 /// Rows a list read adds; the list asks for more as it nears its end.
 pub const LIST_PAGE: usize = 100;
@@ -104,6 +106,9 @@ pub struct MailState {
     replay_again: bool,
     compose: compose::ComposeSlot,
     files: files::FileSlot,
+    search: search::SearchSlot,
+    /// A conversation asked for before the database opened.
+    pending_open: Option<String>,
     _app_observer: Option<Subscription>,
 }
 
@@ -189,6 +194,8 @@ impl MailState {
             replay_again: false,
             compose: Default::default(),
             files: Default::default(),
+            search: Default::default(),
+            pending_open: None,
             _app_observer: Some(observer),
         };
         mail.open(cx);
@@ -294,6 +301,9 @@ impl MailState {
                     this.set_folders(folders, cx);
                     this.open_compose(cx);
                     this.poll_now(cx);
+                    if let Some(key) = this.pending_open.take() {
+                        this.select(key, cx);
+                    }
                 }
                 Err(error) => {
                     log::warn!("mail: database did not open: {}", error_kind(&error));
@@ -927,6 +937,15 @@ impl MailState {
         cx.notify();
     }
 
+    /// Opens a conversation from elsewhere (Ctrl+K): now, or once the database is open.
+    pub fn open_conversation(&mut self, key: String, cx: &mut Context<Self>) {
+        if self.store.is_none() {
+            self.pending_open = Some(key);
+            return;
+        }
+        self.select(key, cx);
+    }
+
     /// Fetches ahead the newest body of the next two conversations, so the arrow keys open
     /// them at once. Moving on cancels what is no longer next, request included.
     fn prefetch_next(&mut self, cx: &mut Context<Self>) {
@@ -1052,6 +1071,8 @@ impl MailState {
             .into_iter()
             .filter_map(|folder| self.well_known_id(folder))
             .filter(|id| self.folder.as_ref() != Some(id))
+            // A search hit in Deleted Items or Junk opens like any other.
+            .filter(|_| !self.search_active())
             .collect();
         let reading = cx.background_spawn({
             let key = key.clone();
@@ -1286,5 +1307,7 @@ pub(crate) fn error_kind(error: &mail::Error) -> &'static str {
 mod compose_tests;
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;

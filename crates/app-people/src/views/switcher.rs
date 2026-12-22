@@ -152,6 +152,7 @@ pub struct Switcher {
     search_session: SearchSession,
     generation: u64,
     rows_scroll: ScrollHandle,
+    mail_hits: Vec<crate::mail_slot::MailSwitchHit>, // fork: mail
     highlighted: usize,
     navigated: bool,
     _subscription: Subscription,
@@ -261,6 +262,7 @@ impl Switcher {
             search_session: SearchSession::new(),
             generation: 0,
             rows_scroll: ScrollHandle::new(),
+            mail_hits: Vec::new(), // fork: mail
             highlighted: 0,
             navigated: false,
             _subscription: subscription,
@@ -291,7 +293,9 @@ impl Switcher {
         self.generation += 1;
         if wants_messages {
             self.schedule_local_search(query.to_owned(), cx);
+            self.schedule_mail_search(query.to_owned(), cx); // fork: mail
         }
+        self.mail_hits.clear(); // fork: mail
         if query.trim().chars().count() >= MIN_SERVER_QUERY_CHARS {
             self.schedule_server_search(query.trim().to_owned(), cx);
         }
@@ -315,6 +319,23 @@ impl Switcher {
         })
         .detach();
     }
+
+    // fork: mail
+    fn schedule_mail_search(&mut self, query: String, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        super::switcher_mail::search(&self.app, query, cx, move |switcher: &mut Self, hits| {
+            if switcher.generation == generation {
+                switcher.mail_hits = hits;
+            }
+        });
+    }
+
+    fn mail_index(&self) -> Option<usize> {
+        self.highlighted
+            .checked_sub(self.results.len() + self.people.len() + self.messages.len())
+            .filter(|index| *index < self.mail_hits.len())
+    }
+    // fork: mail end
 
     fn apply_local(&mut self, generation: u64, hits: Vec<SearchHit>, cx: &mut Context<Self>) {
         if generation != self.generation {
@@ -549,7 +570,7 @@ impl Switcher {
     }
 
     fn result_count(&self) -> usize {
-        self.results.len() + self.people.len() + self.messages.len()
+        self.results.len() + self.people.len() + self.messages.len() + self.mail_hits.len() // fork: mail
     }
 
     fn on_input_event(
@@ -581,6 +602,8 @@ impl Switcher {
             });
         } else if let Some(message) = message_index.and_then(|index| self.messages.get(index)) {
             cx.emit(SwitcherEvent::PickMessage(message.jump.clone()));
+        } else if let Some(hit) = self.mail_index().map(|index| self.mail_hits[index].clone()) {
+            super::switcher_mail::pick(&self.app.clone(), hit, cx); // fork: mail
         } else if self.message_search.is_none() {
             cx.emit(SwitcherEvent::Close);
         }
@@ -599,6 +622,17 @@ impl Switcher {
     }
 
     fn scroll_to_highlight(&self) {
+        // fork: mail (the Mail group follows the messages, under a header of its own)
+        if let Some(index) = self.mail_index() {
+            let messages = self.messages.len();
+            let before = row_position(
+                &self.results,
+                self.people.len(),
+                self.results.len() + self.people.len(),
+            ) + if messages > 0 { messages } else { 0 };
+            self.rows_scroll.scroll_to_item(before + 1 + index);
+            return;
+        }
         self.rows_scroll.scroll_to_item(row_position(
             &self.results,
             self.people.len(),
@@ -859,6 +893,14 @@ impl Render for Switcher {
                     .into_any_element(),
             );
         }
+        let first_mail = self.results.len() + self.people.len() + self.messages.len(); // fork: mail
+        rows.extend(super::switcher_mail::rows(
+            &self.mail_hits,
+            first_mail,
+            highlighted,
+            &self.app,
+            cx,
+        )); // fork: mail
         if self.message_search.is_some() {
             rows.push(group_header(tr("new_chat.searching")));
         }

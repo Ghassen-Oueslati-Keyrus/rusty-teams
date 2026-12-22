@@ -5,12 +5,15 @@ use app_mail::views::MailView;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
+use crate::views::shell::AppShell;
 
 #[derive(Default)]
 pub(crate) struct MailSlot {
     view: Option<Entity<MailView>>,
     shown: bool,
     badge_read: bool,
+    /// A conversation to open once the page and its database are there (from Ctrl+K).
+    pending_open: Option<String>,
 }
 
 impl MailSlot {
@@ -29,9 +32,37 @@ impl MailSlot {
         }
         self.shown = shown;
         if let Some(view) = self.view.clone() {
+            let opening = self.pending_open.take();
             // Deferred: the shell is in its render, and the page notifies as it opens.
-            cx.defer(move |cx| view.update(cx, |view, cx| view.set_shown(shown, cx)));
+            cx.defer(move |cx| {
+                view.update(cx, |view, cx| view.set_shown(shown, cx));
+                if let Some(key) = opening
+                    && let Some(mail) = view.read(cx).mail().cloned()
+                {
+                    mail.update(cx, |mail, cx| mail.open_conversation(key, cx));
+                }
+            });
         }
+    }
+
+    /// Opens a conversation, now or once Mail is made.
+    pub(crate) fn open_conversation(&mut self, conv_key: String, cx: &mut App) {
+        match self
+            .view
+            .as_ref()
+            .and_then(|view| view.read(cx).mail().cloned())
+        {
+            Some(mail) if self.shown => {
+                mail.update(cx, |mail, cx| mail.open_conversation(conv_key, cx))
+            }
+            _ => self.pending_open = Some(conv_key),
+        }
+    }
+
+    pub(crate) fn mail_state(&self, cx: &App) -> Option<Entity<app_mail::MailState>> {
+        self.view
+            .as_ref()
+            .and_then(|view| view.read(cx).mail().cloned())
     }
 
     pub(crate) fn shown(&self) -> bool {
@@ -84,4 +115,44 @@ fn read_cached_badge(state: &Entity<AppState>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Lets the Ctrl+K switcher search Mail and open a hit: the Mail state when it exists, else
+/// the database the last run left, read-only and off the UI thread.
+pub(crate) fn register_switch_hooks(state: &Entity<AppState>, cx: &mut Context<AppShell>) {
+    let shell = cx.entity().downgrade();
+    let app = state.downgrade();
+    let opener = shell.clone();
+    state::mail_slot::set_mail_switch_hooks(
+        state.entity_id(),
+        move |query, cx| {
+            let app = app.upgrade()?;
+            let (available, database) = {
+                let app = app.read(cx);
+                (
+                    app.mail_available(),
+                    app.database
+                        .as_deref()
+                        .filter(|_| !app.mode.demo)
+                        .map(app_mail::mail_database_path),
+                )
+            };
+            if !available {
+                return None;
+            }
+            let mail = shell.upgrade()?.read(cx).mail_slot().mail_state(cx);
+            app_mail::switcher_search(mail, database, query, cx)
+        },
+        move |hit, cx| {
+            if let Some(shell) = opener.upgrade() {
+                // After the switcher has closed and handed focus back.
+                cx.defer(move |cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.open_mail_conversation(hit.conv_key, cx)
+                    })
+                });
+            }
+        },
+        cx,
+    );
 }

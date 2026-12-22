@@ -302,6 +302,21 @@ impl Graph {
         })
     }
 
+    /// Outlook's search over the whole mailbox, or one folder: what this device does not hold.
+    pub async fn search_mail(
+        &self,
+        folder_id: Option<&str>,
+        kql: &str,
+        top: usize,
+    ) -> Result<Vec<MailMessage>> {
+        let url = urls::mail_search(folder_id, MESSAGE_FIELDS, kql, top);
+        let body = self
+            .mail_send(mail_request(Method::Get, url, None, &[]))
+            .await?
+            .body;
+        Ok(parse_search(&body))
+    }
+
     pub async fn mail_body(&self, message_id: &str) -> Result<MailBody> {
         let url = format!("{}?$select=body", urls::mail_message(message_id));
         let request = mail_request(Method::Get, url.clone(), None, &[HTML_BODY_PREFERENCE]);
@@ -748,6 +763,14 @@ pub fn parse_message(item: &Value) -> Option<MailMessage> {
     })
 }
 
+/// The messages of a search page; Outlook gives no removals here.
+pub fn parse_search(body: &Value) -> Vec<MailMessage> {
+    body.get("value")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(parse_message).collect())
+        .unwrap_or_default()
+}
+
 pub fn parse_body(item: &Value) -> Option<MailBody> {
     let body = item.get("body")?;
     Some(MailBody {
@@ -972,5 +995,24 @@ mod tests {
             WellKnownFolder::from_graph_name("sentitems"),
             Some(WellKnownFolder::Sent)
         );
+    }
+
+    #[test]
+    fn search_asks_outlook_with_quoted_kql_and_reads_messages() {
+        let url = crate::urls::mail_search(Some("inbox"), "id,subject", "budget from:priya", 25);
+        assert!(url.ends_with(
+            "/me/mailFolders/inbox/messages?$search=%22budget%20from%3Apriya%22&$select=id,subject&$top=25"
+        ));
+        assert!(
+            crate::urls::mail_search(None, "id", "x", 5).contains("/v1.0/me/messages?$search=")
+        );
+        let page = serde_json::json!({"value": [{
+            "id": "m1", "conversationId": "c1", "subject": "Budget", "bodyPreview": "p",
+            "receivedDateTime": "2026-12-01T09:00:00Z", "isRead": false,
+            "parentFolderId": "inbox"
+        }]});
+        let found = super::parse_search(&page);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].folder_id, "inbox");
     }
 }

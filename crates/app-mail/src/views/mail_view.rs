@@ -10,6 +10,7 @@ use app_ui_kit::widgets::icon;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,6 +25,7 @@ use super::mail_reading::{
     MessageCard, empty_reading_pane, message_card, notice_bar, reply_bar, thread_header,
     thread_toolbar,
 };
+use super::mail_search::{empty_hits, filter_bar, hit_row, progress_line};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
@@ -60,6 +62,10 @@ pub struct MailView {
     focus: FocusHandle,
     /// The editor of the draft open in the Mail state, made when it opens.
     compose: Option<(String, Entity<MailCompose>)>,
+    search_input: Option<(Entity<InputState>, Subscription)>,
+    /// The hit the arrow keys are on.
+    hit_cursor: Option<usize>,
+    hits_scroll: UniformListScrollHandle,
     _observation: Option<Subscription>,
 }
 
@@ -75,6 +81,9 @@ impl MailView {
             reading_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             compose: None,
+            search_input: None,
+            hit_cursor: None,
+            hits_scroll: UniformListScrollHandle::new(),
             _observation: None,
         }
     }
@@ -138,6 +147,86 @@ impl MailView {
             .collect()
     }
 
+    fn hit_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(mail_entity) = self.mail.clone() else {
+            return Vec::new();
+        };
+        let today = chrono::Local::now().date_naive();
+        let mail = mail_entity.read(cx);
+        let selected = mail.selected().map(str::to_owned);
+        let folders = mail.folders();
+        range
+            .filter_map(|index| {
+                let hit = mail.search_hits().get(index)?;
+                let folder = folders
+                    .iter()
+                    .find(|folder| folder.id == hit.row.folder_id)
+                    .map(|folder| folder.name.clone());
+                let is_selected = self.hit_cursor == Some(index)
+                    || (self.hit_cursor.is_none()
+                        && selected.as_deref() == Some(hit.row.conv_key.as_str()));
+                let target = mail_entity.clone();
+                let view = cx.entity().downgrade();
+                Some(
+                    hit_row(hit, index, is_selected, folder, today, move |_, _, cx| {
+                        view.update(cx, |view, _| view.hit_cursor = Some(index))
+                            .ok();
+                        target.update(cx, |mail, cx| mail.open_hit(index, cx));
+                    })
+                    .into_any_element(),
+                )
+            })
+            .collect()
+    }
+
+    /// The search box, made with the window it needs; typing searches.
+    fn ensure_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_input.is_some() {
+            return;
+        }
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("mail.search.placeholder")));
+        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
+            let Some(mail) = this.mail.clone() else {
+                return;
+            };
+            match event {
+                InputEvent::Change => {
+                    let text = input.read(cx).value().to_string();
+                    this.hit_cursor = None;
+                    mail.update(cx, |mail, cx| mail.set_search_text(text, cx));
+                }
+                InputEvent::PressEnter { .. } => {
+                    // Enter opens the first hit and leaves the box for the arrow keys.
+                    if !mail.read(cx).search_hits().is_empty() {
+                        this.hit_cursor = Some(0);
+                        mail.update(cx, |mail, cx| mail.open_hit(0, cx));
+                        window.focus(&this.focus, cx);
+                    }
+                }
+                _ => {}
+            }
+        });
+        self.search_input = Some((input, subscription));
+    }
+
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((input, _)) = &self.search_input {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hit_cursor = None;
+        if let Some((input, _)) = &self.search_input {
+            input.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        }
+        if let Some(mail) = &self.mail {
+            mail.update(cx, |mail, cx| mail.clear_search(cx));
+        }
+        window.focus(&self.focus, cx);
+    }
+
     fn list_column(
         &self,
         mail_entity: &Entity<MailState>,
@@ -153,6 +242,8 @@ impl MailView {
         let footer = usize::from(mail.list_end() == ListEnd::Loading && rows > 0);
         let empty = rows == 0;
         let loading = empty && (mail.list_end() == ListEnd::Loading || mail.syncing_folder());
+        let searching = mail.search_active();
+        let hit_count = mail.search_hits().len();
         let banner = status_banner(mail_entity, mail.status());
         let sending = sending_banner(mail_entity, cx);
         let can_compose = mail.can_compose();
@@ -219,31 +310,60 @@ impl MailView {
                         )
                     }),
             )
-            .child(
-                h_flex()
-                    .px(px(12.))
-                    .pb(px(8.))
-                    .gap(px(4.))
-                    .child(
-                        Button::new("mail-filter-all")
-                            .small()
-                            .when(unread_only, |button| button.ghost())
-                            .when(!unread_only, |button| button.outline())
-                            .label(tr("mail.all_filter"))
-                            .on_click(filter(false)),
-                    )
-                    .child(
-                        Button::new("mail-filter-unread")
-                            .small()
-                            .when(unread_only, |button| button.outline())
-                            .when(!unread_only, |button| button.ghost())
-                            .label(tr("mail.unread_filter"))
-                            .on_click(filter(true)),
-                    ),
-            )
+            .children(self.search_input.as_ref().map(|(input, _)| {
+                div().px(px(12.)).pb(px(8.)).child(
+                    Input::new(input)
+                        .small()
+                        .prefix(icon(IconName::Search, 14., theme::text_muted()))
+                        .cleanable(true),
+                )
+            }))
+            .when(searching, |header| {
+                header
+                    .child(filter_bar(mail_entity, cx))
+                    .children(progress_line(mail_entity, cx))
+            })
+            .when(!searching, |header| {
+                header.child(
+                    h_flex()
+                        .px(px(12.))
+                        .pb(px(8.))
+                        .gap(px(4.))
+                        .child(
+                            Button::new("mail-filter-all")
+                                .small()
+                                .when(unread_only, |button| button.ghost())
+                                .when(!unread_only, |button| button.outline())
+                                .label(tr("mail.all_filter"))
+                                .on_click(filter(false)),
+                        )
+                        .child(
+                            Button::new("mail-filter-unread")
+                                .small()
+                                .when(unread_only, |button| button.outline())
+                                .when(!unread_only, |button| button.ghost())
+                                .label(tr("mail.unread_filter"))
+                                .on_click(filter(true)),
+                        ),
+                )
+            })
             .children(banner)
             .children(sending);
-        let body = if empty {
+        let body = if searching {
+            if hit_count == 0 {
+                empty_hits(mail_entity, cx).into_any_element()
+            } else {
+                uniform_list(
+                    "mail-hits",
+                    hit_count,
+                    cx.processor(|this, range, _, cx| this.hit_rows(range, cx)),
+                )
+                .track_scroll(&self.hits_scroll)
+                .flex_1()
+                .w_full()
+                .into_any_element()
+            }
+        } else if empty {
             v_flex()
                 .debug_selector(|| "mail/list/empty".into())
                 .flex_1()
@@ -381,9 +501,51 @@ impl MailView {
         let Some(mail) = self.mail.clone() else {
             return;
         };
-        // Keys typed into a field (the editor, a recipient) are the field's.
+        let in_search = self
+            .search_input
+            .as_ref()
+            .is_some_and(|(input, _)| input.focus_handle(cx).is_focused(window));
+        if in_search && event.keystroke.key == "escape" {
+            self.clear_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // Keys typed into a field (the editor, a recipient, the search box) are the field's.
         if !self.focus.is_focused(window) {
             return;
+        }
+        if event.keystroke.key == "/"
+            || (event.keystroke.key == "e" && event.keystroke.modifiers.control)
+        {
+            self.focus_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if mail.read(cx).search_active() {
+            let count = mail.read(cx).search_hits().len();
+            let step: Option<isize> = match event.keystroke.key.as_str() {
+                "down" => Some(1),
+                "up" => Some(-1),
+                _ => None,
+            };
+            if let Some(step) = step.filter(|_| count > 0) {
+                let next = match self.hit_cursor {
+                    Some(at) => (at as isize + step).clamp(0, count as isize - 1) as usize,
+                    None => 0,
+                };
+                self.hit_cursor = Some(next);
+                self.hits_scroll
+                    .scroll_to_item(next, ScrollStrategy::Center);
+                self.reading_scroll.set_offset(point(px(0.), px(0.)));
+                mail.update(cx, |mail, cx| mail.open_hit(next, cx));
+                cx.stop_propagation();
+                return;
+            }
+            if event.keystroke.key == "escape" && mail.read(cx).selected().is_none() {
+                self.clear_search(window, cx);
+                cx.stop_propagation();
+                return;
+            }
         }
         let modifiers = &event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -571,6 +733,7 @@ impl Render for MailView {
             return page;
         };
         self.sync_compose(&mail_entity, window, cx);
+        self.ensure_search_input(window, cx);
         if layout == MailLayout::Wide {
             self.folders_open = false;
         }

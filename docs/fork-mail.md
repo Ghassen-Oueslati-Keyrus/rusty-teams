@@ -15,12 +15,14 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/app/Cargo.toml` | `mail` and `app-mail` crates. |
 | `crates/app/src/sign_out.rs` | Sign-out also removes `mail.sqlite3` and its `-wal`, `-shm`, `-journal`; a test. |
 | `crates/app/src/main.rs` | `mod mail_shell`, and `mod mail_wiring_tests` under `cfg(test)`. |
-| `crates/app/src/views/shell.rs` | A `MailSlot` field; Mail covers the conversation and the chat list like Calendar; the page in the main island; focus on open; a chat opened from elsewhere leaves Mail; a test accessor for the sidebar. |
+| `crates/app/src/views/shell.rs` | Registers the Ctrl+K Mail hooks; opens a conversation in Mail for them. A `MailSlot` field; Mail covers the conversation and the chat list like Calendar; the page in the main island; focus on open; a chat opened from elsewhere leaves Mail; a test accessor for the sidebar. |
 | `crates/app/src/crate_layers.rs` | `app-mail` (may use `app-mail-state`) and `app-mail-state`. |
 | `crates/app-sidebar/src/views/sidebar.rs` | `SidebarTab::Mail`: title, saved-view key `mail`, availability, and the arms of each match. |
 | `crates/app-sidebar/src/views/rail.rs` | `with_mail` puts the Mail item under Calendar, with the Inbox unread badge; the rail observes the `MailUnread` global; its test. `rail_items` keeps its signature. |
 | `crates/app-state/src/app_state.rs` | The `mail` slot of `AppState`, like `calendar`. |
 | `crates/app-state/src/lib.rs` | `pub mod mail_slot`. |
+| `crates/app-people/src/views/switcher.rs` | The Mail group in Ctrl+K: a field, its search on each query, its rows after Messages, picking and scrolling to one. The rows are in `switcher_mail.rs`. |
+| `crates/app-people/src/views/mod.rs` | `mod switcher_mail`. |
 | `crates/app-base/src/capabilities.rs` | `Capabilities::mail()`: work accounts only; a line in each of its two tests. |
 | `crates/app-base/locales/*.yml` | A `mail:` section at the end of every language file. |
 | `Cargo.toml` | `opt-level = 1` for `app-mail` and `app-mail-state` in release. |
@@ -49,6 +51,10 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 | `crates/mail/src/files.rs`, `migrations/0003_files.sql` | The file list of each received message, kept so it shows offline; `cid:` lookup; file bytes (the demo makes its own, with an invented logo `demo_logo.png`). |
 | `crates/app-mail-state/src/files.rs` | Loads the list with the body, fetches `cid:` pictures (8 MB at most, no SVG, 32 kept), saves files through the app's downloads list. |
 | `crates/app-mail/src/views/mail_files.rs` | The files under a message: a click saves to Downloads (or asks where, as chats do); a saved one shows in its folder. |
+| `crates/mail/src/search.rs` | Typed forms (`from:`, `to:`, `subject:`, `is:unread`, `is:flagged`, `has:attachment`, `after:`, `before:`, `in:`), the local query with filters, the KQL sent to Outlook, merging (local first, no doubles), marking matches in Outlook's previews, keeping a found message. |
+| `crates/app-mail-state/src/search.rs` | Search in Mail: local after 120 ms, Outlook after 450 ms; each keystroke stops the previous search and its request. Offline: only this device, and says so. Ctrl+K hits from the open Mail or, before Mail opens, the database read-only. |
+| `crates/app-mail/src/views/mail_search.rs` | The search box's filters, progress line and hits, each with its folder. |
+| `crates/app-people/src/views/switcher_mail.rs` | The Mail rows of Ctrl+K. |
 | `crates/app/src/mail_wiring_tests.rs` | Fails if Mail is unwired from the rail or the shell, or its parts overlap at some width. |
 | `scripts/fork-mail-bench.py` | Startup, memory, CPU and scroll bench of `--demo` on Xvfb. |
 
@@ -101,6 +107,22 @@ only small connection edits, each in a block marked `// fork: mail` (`# fork: ma
 - A send whose outcome is unknown (offline, cut off, timeout) is never sent again: the draft is
   kept, marked, and the notice says to check Sent Items. Outlook refusing it keeps the draft too.
 - Read-only mode offers none of this.
+
+## Search
+
+- The box above the list (`/` focuses it, Esc clears it). Hits replace the list while it has
+  text or a filter: this device's first, newest first, then what only Outlook found (a cloud
+  mark). Each shows its folder; matches are bold. Enter opens the first; the arrow keys move
+  through the hits and open them.
+- Filters: all folders or this one, unread, flagged, attachments, a time span. The typed forms
+  do the same and more. Outlook's KQL cannot ask for read state or flags: those filter what
+  comes back.
+- Outlook is asked only when there is a word. Offline or signed out, the line under the
+  filters says only this device was searched.
+- Ctrl+K has a Mail group: up to 5 local hits, shown with sender, subject, folder and date.
+  Picking one opens Mail on that conversation. In `--demo` the mailbox lives in memory, so the
+  group shows after Mail has been opened once.
+- Local search over 10,000 messages: 1 to 4 ms per query (debug build).
 
 ## Syncing with upstream
 

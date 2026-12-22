@@ -416,6 +416,16 @@ pub fn mail_attachment(message: &str, attachment: &str) -> String {
 pub fn mail_attachment_upload_session(message: &str) -> String {
     format!("{}/createUploadSession", mail_attachments(message))
 }
+
+/// Outlook's own search (KQL) over the mailbox, or one folder.
+pub fn mail_search(folder: Option<&str>, fields: &str, kql: &str, top: usize) -> String {
+    let base = match folder {
+        Some(folder) => format!("{}/messages", mail_folder(folder)),
+        None => mail_messages(),
+    };
+    let search = segment(&format!("\"{kql}\""));
+    format!("{base}?$search={search}&$select={fields}&$top={top}")
+}
 // fork: mail end
 
 #[cfg(test)]

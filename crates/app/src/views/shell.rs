@@ -370,6 +370,19 @@ fn shell_event(event: &AppEvent) -> bool {
 }
 
 impl AppShell {
+    // fork: mail
+    pub(crate) fn open_mail_conversation(&mut self, conv_key: String, cx: &mut Context<Self>) {
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.open_tab(SidebarTab::Mail, cx));
+        self.mail.open_conversation(conv_key, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn mail_slot(&self) -> &crate::mail_shell::MailSlot {
+        &self.mail
+    }
+    // fork: mail end
+
     #[cfg(test)]
     pub(crate) fn sidebar_for_tests(&self) -> &Entity<SidebarView> {
         &self.sidebar // fork: mail
@@ -774,6 +787,7 @@ impl AppShell {
                 this.starting_hidden = false;
             });
         }
+        crate::mail_shell::register_switch_hooks(&shell.state, cx); // fork: mail
         if let Some(query) = switcher_query {
             shell.toggle_switcher(&query, window, cx);
         }

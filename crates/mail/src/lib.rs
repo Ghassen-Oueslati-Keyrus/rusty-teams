@@ -13,6 +13,7 @@ mod files;
 mod mail_store;
 mod mail_sync;
 mod outbox;
+mod search;
 
 pub use actions::{PendingAction, Replay, Triage, Undo, replay_actions};
 pub use api::{ApiError, Limited, MailApi};
@@ -25,3 +26,4 @@ pub use mail_store::{
 };
 pub use mail_sync::{FolderOutcome, SyncConfig, load_older, refresh_folders, sync_folder};
 pub use outbox::{SendOutcome, deliver_locally, discard_draft, save_to_outlook, send_draft};
+pub use search::{HitSource, SearchHit, SearchQuery, highlight, merge_hits};

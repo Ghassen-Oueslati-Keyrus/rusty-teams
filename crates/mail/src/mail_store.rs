@@ -22,7 +22,6 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0003_files.sql"),
 ];
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const SNIPPET_TOKENS: i64 = 12;
 const MAX_LISTED_SENDERS: usize = 3;
 pub const HIGHLIGHT_START: char = '\u{1}';
 pub const HIGHLIGHT_END: char = '\u{2}';
@@ -116,11 +115,15 @@ impl ListRow {
 pub struct SearchRow {
     pub message_id: String,
     pub folder_id: String,
+    pub conv_key: String,
     pub subject: String,
     pub sender: String,
     /// Matches wrapped in [`HIGHLIGHT_START`] and [`HIGHLIGHT_END`].
     pub snippet: String,
     pub received: i64,
+    pub is_read: bool,
+    pub flagged: bool,
+    pub has_attachments: bool,
 }
 
 /// A message as the reading pane shows its header.
@@ -262,6 +265,26 @@ impl MailStore {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         Self::with_connection(connection)
+    }
+
+    /// The database a run left, read-only and without migrating it: `None` when there is
+    /// none, or its layout is not this version's.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let connection = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version != MIGRATIONS.len() as i64 {
+            return Ok(None);
+        }
+        Ok(Some(MailStore {
+            connection: Mutex::new(connection),
+        }))
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -778,33 +801,9 @@ impl MailStore {
     // ---- search ----
 
     /// Mail stored on this device matching every word (prefix match), newest first.
-    /// `from:`, `to:` and `subject:` limit a word to that field.
+    /// `from:`, `to:` and `subject:` limit a word to that field; see [`SearchQuery`].
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchRow>> {
-        let Some(expression) = match_expression(query) else {
-            return Ok(Vec::new());
-        };
-        let connection = self.lock();
-        let rows = connection
-            .prepare_cached(
-                "SELECT m.id, m.folder_id, m.subject,
-                     CASE WHEN m.sender_name = '' THEN m.sender_address ELSE m.sender_name END,
-                     snippet(message_search, -1, char(1), char(2), '…', ?3), m.received
-                 FROM message_search JOIN messages m ON m.rowid = message_search.rowid
-                 WHERE message_search MATCH ?1
-                 ORDER BY m.received DESC LIMIT ?2",
-            )?
-            .query_map(params![expression, limit as i64, SNIPPET_TOKENS], |row| {
-                Ok(SearchRow {
-                    message_id: row.get(0)?,
-                    folder_id: row.get(1)?,
-                    subject: row.get(2)?,
-                    sender: row.get(3)?,
-                    snippet: row.get(4)?,
-                    received: row.get(5)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(rows)
+        self.search_mail(&crate::search::SearchQuery::parse(query), limit)
     }
 }
 
@@ -865,7 +864,7 @@ fn order_folders(rows: Vec<FolderRow>) -> Vec<FolderRow> {
 }
 
 /// Inserts or updates a message. True when the database did not hold it before.
-fn upsert_message(
+pub(crate) fn upsert_message(
     transaction: &Transaction<'_>,
     message: &MailMessage,
     round: Option<i64>,
@@ -1092,36 +1091,6 @@ pub(crate) fn refresh_conversations(
             ])?;
     }
     Ok(())
-}
-
-/// Prefix-AND over the words. `from:`, `to:` and `subject:` limit the next word to a field.
-/// `None` when nothing searchable is left.
-fn match_expression(query: &str) -> Option<String> {
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .filter_map(|word| {
-            let (column, text) = [
-                ("from:", "sender"),
-                ("to:", "recipients"),
-                ("subject:", "subject"),
-            ]
-            .iter()
-            .find_map(|(prefix, column)| {
-                word.get(..prefix.len())
-                    .filter(|head| head.eq_ignore_ascii_case(prefix))
-                    .map(|_| (Some(*column), &word[prefix.len()..]))
-            })
-            .unwrap_or((None, word));
-            text.chars().any(char::is_alphanumeric).then(|| {
-                let quoted = format!("\"{}\"*", text.replace('"', "\"\""));
-                match column {
-                    Some(column) => format!("{column} : {quoted}"),
-                    None => quoted,
-                }
-            })
-        })
-        .collect();
-    (!terms.is_empty()).then(|| terms.join(" "))
 }
 
 #[cfg(test)]

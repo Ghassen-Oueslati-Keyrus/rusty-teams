@@ -11,6 +11,9 @@ use graph::{
 };
 use tokio::sync::Semaphore;
 
+/// Outlook's hits asked for per search; the list shows local ones first.
+const SEARCH_TOP: usize = 25;
+
 /// Mail requests at a time. Graph allows 4 per mailbox, and calendar calls share them.
 pub const MAX_MAIL_REQUESTS: usize = 3;
 
@@ -140,6 +143,14 @@ pub trait MailApi: Send + Sync + 'static {
     ) -> impl Future<Output = ApiResult<Vec<MailAttachment>>> + Send {
         async { Err(ApiError::Unexpected) }
     }
+    /// Outlook's search, in one folder or the whole mailbox.
+    fn search(
+        &self,
+        _folder_id: Option<&str>,
+        _kql: &str,
+    ) -> impl Future<Output = ApiResult<Vec<MailMessage>>> + Send {
+        async { Err(ApiError::Unexpected) }
+    }
     fn attachment_bytes(
         &self,
         _message_id: &str,
@@ -204,6 +215,10 @@ impl MailApi for Graph {
 
     async fn attachments(&self, message_id: &str) -> ApiResult<Vec<MailAttachment>> {
         mapped(self.mail_attachments(message_id).await)
+    }
+
+    async fn search(&self, folder_id: Option<&str>, kql: &str) -> ApiResult<Vec<MailMessage>> {
+        mapped(self.search_mail(folder_id, kql, SEARCH_TOP).await)
     }
 
     async fn attachment_bytes(&self, message_id: &str, attachment_id: &str) -> ApiResult<Vec<u8>> {
@@ -378,6 +393,11 @@ impl<A: MailApi> MailApi for Limited<A> {
 
     async fn attachments(&self, message_id: &str) -> ApiResult<Vec<MailAttachment>> {
         self.run(|api| async move { api.attachments(message_id).await })
+            .await
+    }
+
+    async fn search(&self, folder_id: Option<&str>, kql: &str) -> ApiResult<Vec<MailMessage>> {
+        self.run(|api| async move { api.search(folder_id, kql).await })
             .await
     }
 
