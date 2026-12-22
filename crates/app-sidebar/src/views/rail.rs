@@ -202,7 +202,7 @@ impl RailView {
             cx.observe(&sidebar, |_, _, cx| cx.notify()),
         ];
         // fork: mail (the Inbox unread count; only the rail redraws for it)
-        observations.push(cx.observe_global::<crate::mail_slot::MailUnread>(|_, cx| cx.notify()));
+        observations.push(cx.observe_global::<state::mail_slot::MailUnread>(|_, cx| cx.notify()));
         let runs = runs_handle(cx);
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
@@ -297,7 +297,7 @@ impl Render for RailView {
             agents,
         );
         // fork: mail
-        let mail_unread = crate::mail_slot::mail_unread(self.state.entity_id(), cx);
+        let mail_unread = state::mail_slot::mail_unread(self.state.entity_id(), cx);
         with_mail(
             &mut items,
             self.state.read(cx).mail_available(),
