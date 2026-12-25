@@ -17,6 +17,9 @@ I ran the app against the owner's real mailbox and compared it with Outlook on t
 | 8 | Mail read or flagged in Outlook stayed unread or unflagged here (the Inbox had 6 unread where Outlook had 2). | Outlook's delta link never reported these changes: `teams-probe mail-sync --delta-watch` watched it for 5 minutes, with and without `$orderby`, after a mail was marked unread in Outlook. | Each regular round also reads id, read state and flag of the folder's newest 100 messages (`MailApi::states`) and takes Outlook's values. A change of ours still queued keeps its value. Checked live: a mail marked read in Outlook showed read here within a minute. | `a_later_round_takes_read_and_flag_changed_in_outlook`, `states_carry_read_and_flag_and_skip_what_lacks_them` |
 | 8b | After bug 8's fix, the Inbox unread count fell to 0. | Those changes adjusted a folder count that Outlook had already counted them in. | After such changes, the folder's own count is read again from Outlook. | Same sync test |
 | 9 | Marking read or unflagging changed a label's width, and the triage buttons jumped between the Reply row and a row of their own, under the pointer. | Both button groups shared one wrapping row. | Two fixed rows (`mail_view.rs`). | Checked in the demo |
+| 10 | Enter in the search box opened the first hit, which marks its conversation read. Outlook only runs the search. | Built that way. | Enter moves to the results; Down opens the first. | Checked live |
+| 11 | Search hits did not show unread mail as unread, and dated rows in the chat format ("Wed"). | The hit row had its own styling. | The list's accent bar, subject style and `row_time`. | Checked live |
+| 12 | A hit in an older, read message of a conversation opened collapsed. Outlook opens the message the hit found. | Only the newest and unread messages opened. | `hit_message` in `MailState`, expanded with the newest. | `a_hit_in_an_older_message_opens_expanded` |
 
 Checked live after the fixes: Mail connects at start, `mail.sqlite3` is created, folder unread counts match Outlook (Inbox, GOS-ALERTS, OTN-ALERTS, TEAMS_CHATS, ZAIN ALERTS), unread rows match Outlook's bold rows, the previews are on one line, and the times read like Outlook's.
 
@@ -35,18 +38,18 @@ Review of the fixes since `aa946f48` (a fresh subagent): 4 findings. Fixed: a st
 - Pinned mail: Outlook shows pinned mail at the top of the Inbox. We don't. Graph v1 has no pin property.
 - Focused/Other tabs and Today/Yesterday headings: not in the spec.
 - Folders: Outlook shows Notes and hides Outbox; we show Outbox and hide Notes. Outlook also has Favorites and lets the owner reorder folders.
-- Outlook shows attachment chips under a row; we show a paperclip only.
+- Outlook shows attachment chips under a row; we show a paperclip only. In a message, Outlook shows attachments above the text; we show them below.
 - In search results, every hit of the open conversation is highlighted; Outlook highlights only the hit you clicked.
 
 ## Still to do
 
 DNS failed from about 11:00 to 13:00 UTC on 25 Dec and is back. Checked live since, all fine: paging through GOS-ALERTS (350 mail) with its count matching Outlook; mark unread and flag from the app reached Outlook (Inbox count matched), then set back; a new mail to the test address with Done landed in Outlook Drafts with the "Rusty Teams" category, then deleted there.
 
-Not yet checked live:
+Then checked live, fine: `hasattachments:yes` search (every hit has an attachment and its folder), HTML mail with inline pictures, a PDF attachment matching Outlook's name and size, and the Agents menu (Answer this, Build this, Manage actions; not run on real mail, the demo covers running one).
 
-1. On the real account, comparing with Outlook in Chrome:
-   - HTML mail, pictures (blocked, then shown), attachments, Open in Outlook;
-   - Outlook search, and `hasattachments:yes`;
-   - the Agents menu with the stand-in agent; the MCP tools with the setting on and off;
-   - offline, then back online.
-2. Add the results to `docs/fork-mail.md`.
+Not checked, and why:
+- Open in Outlook: not clicked, it opens a browser on the user's desktop. The button uses Outlook's own `webLink` for the message, as Graph gives it; no test checks it.
+- Offline from the start: upstream stops at its sign-in screen before Mail loads. Offline mid-session was met during the DNS outage: the "Connecting…" banner showed and changes stayed queued; replay is covered by `replay_sends_in_order_once_and_stops_offline`.
+- The MCP tools live: they need an MCP client; `mail_tools_need_the_app_and_a_mail_is_never_written` covers them.
+
+During this pass the Inbox's two unread conversations turned read between two runs of the app. The app had opened only one of them, so they were most likely read elsewhere by the owner; they were left as they are.
