@@ -21,6 +21,71 @@ use mail::{DraftFile, Limited, LocalDraft, MailApi, MailStore, SyncConfig};
 
 use crate::BoxedResult;
 
+/// Opens Inbox delta links of three shapes, then polls them: which shapes report changes made
+/// in Outlook meanwhile (a read state flipped there). Prints counts only.
+pub async fn delta_watch(graph: &Graph, seconds: u64) -> BoxedResult<()> {
+    let since = (Utc::now() - chrono::Duration::days(30))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let base = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=id,isRead,receivedDateTime";
+    let shapes = [
+        (
+            "filter+orderby",
+            format!(
+                "{base}&$filter=receivedDateTime%20ge%20{since}&$orderby=receivedDateTime%20desc"
+            ),
+        ),
+        (
+            "filter only   ",
+            format!("{base}&$filter=receivedDateTime%20ge%20{since}"),
+        ),
+        ("plain         ", base.to_owned()),
+    ];
+    let mut links = Vec::new();
+    for (name, url) in shapes {
+        let mut link = url;
+        let mut pages = 0;
+        let delta = loop {
+            let page = graph.mail_delta_at(&link).await?;
+            pages += 1;
+            if let Some(next) = page.next_link {
+                link = next;
+                if pages > 400 {
+                    break None;
+                }
+                continue;
+            }
+            break page.delta_link;
+        };
+        println!("{name} opened after {pages} pages: {}", delta.is_some());
+        if let Some(delta) = delta {
+            links.push((name, delta));
+        }
+    }
+    println!("now flip a read state in Outlook; watching {seconds} s");
+    let started = Instant::now();
+    while started.elapsed().as_secs() < seconds {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        for (name, link) in &mut links {
+            let page = graph.mail_delta_at(link).await?;
+            let removed = page
+                .changes
+                .iter()
+                .filter(|change| matches!(change, graph::MailChange::Removed(_)))
+                .count();
+            println!(
+                "{:>4} s  {name}  {} changed, {removed} removed",
+                started.elapsed().as_secs(),
+                page.changes.len() - removed
+            );
+            if let Some(next) = page.delta_link {
+                *link = next;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn check(graph: Graph, word: Option<&str>, draft_to: Option<&str>) -> BoxedResult<()> {
     let folder = tempfile_dir()?;
     let path = folder.join(mail::MAIL_DATABASE_FILE);

@@ -97,6 +97,10 @@ enum Command {
         /// Also save a test draft to this address, check it, and discard it. Nothing is sent.
         #[arg(long)]
         draft_to: Option<String>,
+        /// Instead: open Inbox delta links of three shapes, then for this many seconds report
+        /// how many changes each one returns. Counts only.
+        #[arg(long)]
+        delta_watch: Option<u64>,
     },
 }
 
@@ -152,9 +156,14 @@ async fn run(arguments: Arguments) -> BoxedResult<()> {
             chat_commands::watch(graph, database, chat.as_deref()).await?
         }
         Command::MailAccess => mail_access::check(&graph).await?, // fork: mail
-        Command::MailSync { search, draft_to } => {
-            mail_sync::check(graph, search.as_deref(), draft_to.as_deref()).await? // fork: mail
-        }
+        Command::MailSync {
+            search,
+            draft_to,
+            delta_watch,
+        } => match delta_watch {
+            Some(seconds) => mail_sync::delta_watch(&graph, seconds).await?, // fork: mail
+            None => mail_sync::check(graph, search.as_deref(), draft_to.as_deref()).await?,
+        },
     }
     eprintln!("done in {} ms", started.elapsed().as_millis());
     Ok(())
