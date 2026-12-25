@@ -181,11 +181,7 @@ fn collapsed_card(card: MessageCard<'_>) -> AnyElement {
                 .flex_none()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(format::list_time_label(
-                    mail::from_millis(message.received),
-                    today,
-                    Zone::Local,
-                )),
+                .child(super::mail_list::row_time(message.received, today)),
         )
         .on_click(move |_, _, cx| mail.update(cx, |mail, cx| mail.toggle_expanded(&id, cx)))
         .into_any_element()

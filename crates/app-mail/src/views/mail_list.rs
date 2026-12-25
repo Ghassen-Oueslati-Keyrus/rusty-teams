@@ -2,7 +2,7 @@
 
 use app_base::format::{self, Zone};
 use app_ui_kit::widgets::icon;
-use chrono::NaiveDate;
+use chrono::{Datelike as _, NaiveDate, NaiveDateTime};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,6 +24,37 @@ pub(crate) fn subject_or_placeholder(subject: &str) -> String {
     }
 }
 
+/// Mail up to this many days old shows its weekday and time, as Outlook's list does
+/// ("Tue 5:10 PM"); older mail shows its weekday and date ("Mon 12/21").
+const RECENT_DAYS: i64 = 3;
+
+/// Outlook's time in a mail row: the time today, then weekday and time, then weekday and
+/// date, with the year once it is another year's mail.
+pub(crate) fn row_time(received: i64, today: NaiveDate) -> String {
+    row_time_at(
+        Zone::Local.at(mail::from_millis(received)).naive_local(),
+        today,
+    )
+}
+
+fn row_time_at(local: NaiveDateTime, today: NaiveDate) -> String {
+    let day = local.date();
+    let days_ago = (today - day).num_days();
+    if days_ago <= 0 {
+        format::clock_label(&local)
+    } else if days_ago <= RECENT_DAYS {
+        format!(
+            "{} {}",
+            format::weekday_name(day.weekday(), format::WeekdayWidth::Short),
+            format::clock_label(&local)
+        )
+    } else if day.year() == today.year() {
+        format::weekday_date_label(day)
+    } else {
+        format::weekday_date_year_label(day)
+    }
+}
+
 pub(crate) fn row_element(
     row: &ListRow,
     selected: bool,
@@ -31,7 +62,7 @@ pub(crate) fn row_element(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let unread = row.unread > 0;
-    let time = format::list_time_label(mail::from_millis(row.received), today, Zone::Local);
+    let time = row_time(row.received, today);
     let selector = format!("mail/row/{}", row.key);
     h_flex()
         .id(SharedString::from(format!("mail-row-{}", row.key)))
@@ -162,4 +193,42 @@ pub(crate) fn loading_row() -> Stateful<Div> {
         .text_size(px(12.))
         .text_color(theme::text_muted())
         .child(tr("mail.loading"))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    use super::row_time_at;
+
+    fn at(day: u32, hour: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, day)
+            .unwrap()
+            .and_hms_opt(hour, 10, 0)
+            .unwrap()
+    }
+
+    /// Outlook's list: the time today, weekday and time for three days, then weekday and date.
+    #[test]
+    fn mail_rows_date_as_outlook_does() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        let today_label = row_time_at(at(25, 9), today);
+        assert!(today_label.contains("10"), "{today_label}");
+        assert!(!today_label.contains("Fri"), "{today_label}");
+        let tuesday = row_time_at(at(22, 17), today);
+        assert!(tuesday.starts_with("Tue "), "{tuesday}");
+        assert!(tuesday.contains(":10"), "weekday and time: {tuesday}");
+        let monday = row_time_at(at(21, 17), today);
+        assert!(monday.starts_with("Mon"), "{monday}");
+        assert!(!monday.contains(":10"), "weekday and date: {monday}");
+        assert!(monday.contains("21"), "{monday}");
+        let last_year = row_time_at(
+            NaiveDate::from_ymd_opt(2025, 12, 21)
+                .unwrap()
+                .and_hms_opt(9, 0, 0)
+                .unwrap(),
+            today,
+        );
+        assert!(last_year.contains("2025"), "{last_year}");
+    }
 }
