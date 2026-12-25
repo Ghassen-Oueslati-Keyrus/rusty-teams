@@ -13,7 +13,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use graph::MailAddress;
@@ -572,10 +572,11 @@ pub(crate) fn thread_toolbar(mail: &Entity<MailState>, cx: &App) -> Option<Div> 
 }
 
 /// Reply, Reply all and Forward on the newest message of the open conversation. None in
-/// read-only mode, and none while an answer is open under it.
+/// read-only mode. While an answer is open under it they stay, disabled, so the toolbar does
+/// not move under the pointer that just clicked Reply.
 pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> Option<Div> {
     let state = mail.read(cx);
-    if !state.can_compose() || answering {
+    if !state.can_compose() {
         return None;
     }
     let newest = state.thread().first()?;
@@ -603,6 +604,7 @@ pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> 
                     .icon(IconName::Reply)
                     .label(tr("mail.compose.reply"))
                     .tooltip(tr("mail.compose.reply_hint"))
+                    .disabled(answering)
                     .on_click(answer(mail::compose::ComposeKind::Reply)),
             )
             .child(
@@ -612,6 +614,7 @@ pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> 
                     .icon(IconName::ReplyAll)
                     .label(tr("mail.compose.reply_all"))
                     .tooltip(tr("mail.compose.reply_all_hint"))
+                    .disabled(answering)
                     .on_click(answer(mail::compose::ComposeKind::ReplyAll)),
             )
             .child(
@@ -621,6 +624,7 @@ pub(crate) fn reply_bar(mail: &Entity<MailState>, answering: bool, cx: &App) -> 
                     .icon(IconName::Forward)
                     .label(tr("mail.compose.forward"))
                     .tooltip(tr("mail.compose.forward_hint"))
+                    .disabled(answering)
                     .on_click(answer(mail::compose::ComposeKind::Forward)),
             )
             .children(agents),
