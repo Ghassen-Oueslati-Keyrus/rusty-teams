@@ -161,6 +161,9 @@ pub struct Applied {
 
 pub struct MailStore {
     connection: Mutex<Connection>,
+    /// Counts triage changes and their replies from Outlook, so a read of Outlook's state that
+    /// was out while one happened can be told apart and dropped.
+    pub(crate) triage_epoch: std::sync::atomic::AtomicU64,
 }
 
 fn millis(time: DateTime<Utc>) -> i64 {
@@ -297,6 +300,7 @@ impl MailStore {
         }
         Ok(Some(MailStore {
             connection: Mutex::new(connection),
+            triage_epoch: Default::default(),
         }))
     }
 
@@ -310,6 +314,7 @@ impl MailStore {
         migrate(&mut connection)?;
         Ok(MailStore {
             connection: Mutex::new(connection),
+            triage_epoch: Default::default(),
         })
     }
 

@@ -112,15 +112,16 @@ pub async fn sync_folder<A: MailApi>(
                     outcome.swept = store.finish_round(folder_id, &delta, now)?;
                     if round.is_none() {
                         // Delta misses read and flag changes made in Outlook.
+                        let epoch = store.triage_epoch();
                         match api.states(folder_id, config.state_check).await {
                             Ok(states) => {
-                                let changed = store.apply_states(&states)?;
+                                let changed = store.apply_states(&states, epoch)?;
                                 outcome.upserts += changed;
                                 // The folder count may hold these already: Outlook's wins.
                                 if changed > 0
                                     && let Ok(Some(unread)) = api.folder_unread(folder_id).await
                                 {
-                                    store.set_folder_unread(folder_id, unread)?;
+                                    store.set_folder_unread(folder_id, unread, epoch)?;
                                 }
                             }
                             Err(error) => log::info!("mail: states not read: {error}"),

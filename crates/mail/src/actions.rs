@@ -70,6 +70,7 @@ impl MailStore {
         action: &Triage,
         now: DateTime<Utc>,
     ) -> Result<Undo> {
+        self.bump_triage();
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         let mut touched = BTreeSet::new();
@@ -88,6 +89,7 @@ impl MailStore {
 
     /// Puts each message back as it was before a change, queueing what Outlook then needs.
     pub fn undo(&self, undo: &Undo, now: DateTime<Utc>) -> Result<()> {
+        self.bump_triage();
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         let mut touched = BTreeSet::new();
@@ -101,11 +103,26 @@ impl MailStore {
         Ok(())
     }
 
+    fn bump_triage(&self) {
+        self.triage_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Changes with every triage and every answer Outlook gives to one.
+    pub fn triage_epoch(&self) -> u64 {
+        self.triage_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Takes Outlook's read and flag state of cached messages, which delta does not report
-    /// when they change in Outlook. A change of ours still queued for Outlook wins. Returns how
-    /// many messages changed.
-    pub fn apply_states(&self, states: &[graph::MessageState]) -> Result<usize> {
+    /// when they change in Outlook. A change of ours still queued for Outlook wins. `epoch` is
+    /// [`Self::triage_epoch`] from before Outlook was asked: if a triage or its reply came in
+    /// between, the answer may predate it, so nothing is taken. Returns how many messages
+    /// changed.
+    pub fn apply_states(&self, states: &[graph::MessageState], epoch: u64) -> Result<usize> {
         let mut connection = self.lock();
+        if self.triage_epoch() != epoch {
+            return Ok(0);
+        }
         let transaction = connection.transaction()?;
         let mut touched = BTreeSet::new();
         let mut changed = 0;
@@ -131,9 +148,20 @@ impl MailStore {
         Ok(changed)
     }
 
-    /// Outlook's unread count of a folder, after changes this device only learnt of.
-    pub fn set_folder_unread(&self, folder_id: &str, unread: u32) -> Result<()> {
-        self.lock()
+    /// Outlook's unread count of a folder, after changes this device only learnt of. Kept as
+    /// ours while a change of ours is queued or one came in since `epoch`: Outlook's count does
+    /// not hold it yet.
+    pub fn set_folder_unread(&self, folder_id: &str, unread: u32, epoch: u64) -> Result<()> {
+        let connection = self.lock();
+        let queued: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM pending_actions WHERE kind IN ('read', 'move')",
+            [],
+            |row| row.get(0),
+        )?;
+        if queued > 0 || self.triage_epoch() != epoch {
+            return Ok(());
+        }
+        connection
             .prepare_cached("UPDATE folders SET unread = ?2 WHERE id = ?1")?
             .execute(params![folder_id, unread])?;
         Ok(())
@@ -175,6 +203,7 @@ impl MailStore {
     /// Outlook took `sent`. The user may have changed the message again meanwhile: then the
     /// row stays, against what Outlook now holds.
     pub fn complete_action(&self, sent: &PendingAction, now: DateTime<Utc>) -> Result<()> {
+        self.bump_triage();
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         let current: Option<String> = transaction
@@ -221,6 +250,7 @@ impl MailStore {
     /// Outlook refused `refused`: the cache goes back to what Outlook holds, unless the user
     /// changed the message again since.
     pub fn reject_action(&self, refused: &PendingAction) -> Result<()> {
+        self.bump_triage();
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         let mut touched = BTreeSet::new();
@@ -244,6 +274,7 @@ impl MailStore {
 
     /// The message is gone from Outlook: its queued changes go too.
     pub fn drop_actions(&self, message_id: &str) -> Result<()> {
+        self.bump_triage();
         self.lock().execute(
             "DELETE FROM pending_actions WHERE message_id = ?1",
             [message_id],
@@ -530,6 +561,46 @@ mod actions_tests {
                 .is_empty(),
             "already unread"
         );
+    }
+
+    /// Outlook's state read while a change of ours was made or answered may predate it: it is
+    /// dropped, and Outlook's count does not replace ours while it lacks a queued change.
+    #[test]
+    fn outlook_state_older_than_a_change_of_ours_is_not_taken() {
+        let store = store_with_inbox();
+        inbox_with(&store, &["m1", "m2"]);
+        let unread = store.unread("inbox").unwrap();
+        let state = |id: &str| graph::MessageState {
+            id: id.into(),
+            is_read: false,
+            flagged: false,
+        };
+        let epoch = store.triage_epoch();
+        let marked = store
+            .triage(&["m1".into()], &Triage::Read(true), Utc::now())
+            .unwrap();
+        let sent = store.pending_actions().unwrap();
+        store.complete_action(&sent[0], Utc::now()).unwrap();
+        assert_eq!(store.apply_states(&[state("m1")], epoch).unwrap(), 0);
+        assert!(
+            store.message("m1").unwrap().unwrap().is_read,
+            "our read stays"
+        );
+        assert_eq!(marked.len(), 1);
+
+        let epoch = store.triage_epoch();
+        store
+            .triage(&["m2".into()], &Triage::Read(true), Utc::now())
+            .unwrap();
+        let epoch_after = store.triage_epoch();
+        store.set_folder_unread("inbox", 9, epoch_after).unwrap();
+        assert_eq!(
+            store.unread("inbox").unwrap(),
+            unread - 2,
+            "m2 still queued"
+        );
+        store.set_folder_unread("inbox", 9, epoch).unwrap();
+        assert_eq!(store.unread("inbox").unwrap(), unread - 2, "stale epoch");
     }
 
     #[test]
