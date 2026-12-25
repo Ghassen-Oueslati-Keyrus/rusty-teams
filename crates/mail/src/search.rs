@@ -17,7 +17,8 @@ const SNIPPET_TOKENS: i64 = 12;
 
 /// What a search asks for: free words, the typed forms and the filters.
 ///
-/// Typed forms: `from:`, `to:`, `subject:`, `is:unread`, `is:flagged`, `has:attachment`,
+/// Typed forms: `from:`, `to:`, `subject:`, `is:unread`, `is:flagged`, `has:attachment`
+/// (or Outlook's `hasattachments:yes`),
 /// `after:2026-01-31`, `before:2026-01-31`, `in:<folder name>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchQuery {
@@ -53,6 +54,14 @@ impl SearchQuery {
                 "is" if rest.eq_ignore_ascii_case("unread") => query.unread = true,
                 "is" if rest.eq_ignore_ascii_case("flagged") => query.flagged = true,
                 "has" if rest.to_ascii_lowercase().starts_with("attachment") => {
+                    query.attachments = true
+                }
+                // Outlook's own form.
+                "hasattachments" | "hasattachment"
+                    if ["yes", "true"]
+                        .iter()
+                        .any(|on| rest.eq_ignore_ascii_case(on)) =>
+                {
                     query.attachments = true
                 }
                 "after" if date(rest).is_some() => query.after = date(rest),
@@ -400,6 +409,20 @@ mod search_tests {
         let directory = tempfile::tempdir().unwrap();
         let store = MailStore::open(&directory.path().join("mail.sqlite3")).unwrap();
         (directory, store)
+    }
+
+    #[test]
+    fn outlooks_attachment_form_is_a_filter_not_a_word() {
+        for typed in [
+            "hasattachments:yes",
+            "HasAttachments:true",
+            "hasattachment:yes",
+        ] {
+            let query = SearchQuery::parse(&format!("from:priya {typed}"));
+            assert!(query.attachments, "{typed}");
+            assert!(query.words.is_empty(), "{typed}");
+        }
+        assert!(!SearchQuery::parse("hasattachments:no").attachments);
     }
 
     #[test]
