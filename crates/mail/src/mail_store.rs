@@ -195,13 +195,21 @@ const DETAIL_COLUMNS: &str = "id, folder_id, conv_key, subject, preview, sender_
     to_list, cc_list, received, is_read, flagged, has_attachments, importance = 2, is_draft, web_link,
     reply_to_list";
 
+/// Outlook's preview keeps the body's line breaks; a row shows it on one line, as Outlook does.
+fn one_line(text: String) -> String {
+    if !text.contains(['\n', '\r', '\t']) {
+        return text;
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn detail_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MessageDetail> {
     Ok(MessageDetail {
         id: row.get(0)?,
         folder_id: row.get(1)?,
         conv_key: row.get(2)?,
         subject: row.get(3)?,
-        preview: row.get(4)?,
+        preview: one_line(row.get(4)?),
         from: MailAddress {
             name: row.get(5)?,
             address: row.get(6)?,
@@ -648,7 +656,7 @@ impl MailStore {
                         latest_id: row.get(1)?,
                         senders: row.get(2)?,
                         subject: row.get(3)?,
-                        preview: row.get(4)?,
+                        preview: one_line(row.get(4)?),
                         received: row.get(5)?,
                         count: row.get(6)?,
                         unread: row.get(7)?,
@@ -906,7 +914,7 @@ pub(crate) fn upsert_message(
             message.folder_id,
             conv_key,
             message.subject,
-            message.preview,
+            one_line(message.preview.clone()),
             sender_name,
             sender_address,
             address_lines(&message.to),
@@ -1166,6 +1174,20 @@ pub(crate) mod mail_store_tests {
             )
             .unwrap();
         store
+    }
+
+    #[test]
+    fn a_preview_with_line_breaks_shows_on_one_line() {
+        let store = store_with_inbox();
+        let mut digest = message("d1", "inbox", "c-d", at(1, 9));
+        digest.preview = "Digest: 1 new\r\n\r\nFor Robin\tReader ".into();
+        store
+            .apply_changes("inbox", &[MailChange::Upsert(digest)], None)
+            .unwrap();
+        for grouped in [true, false] {
+            let rows = store.list("inbox", None, 10, false, grouped).unwrap();
+            assert_eq!(rows[0].preview, "Digest: 1 new For Robin Reader");
+        }
     }
 
     #[test]
