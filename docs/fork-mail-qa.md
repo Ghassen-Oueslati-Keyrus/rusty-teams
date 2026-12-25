@@ -14,6 +14,8 @@ I ran the app against the owner's real mailbox and compared it with Outlook on t
 | 5b | A draft discarded while Outlook was still creating it left Outlook's copy in Drafts (`link_server_draft` found no row and the new draft was forgotten). | Race between discard and the first save. | `save_to_outlook` moves that copy to Deleted Items, as Discard does. | `a_draft_discarded_while_outlook_makes_it_is_thrown_away_there_too` |
 | 6 | While an answer was open, the Reply row disappeared, so Mark as unread moved under the pointer that had just clicked Reply. | `reply_bar` returned nothing while answering. | The row stays, with Reply, Reply all and Forward disabled. | Checked in the demo |
 | 7 | Search: Outlook's `hasattachments:yes` was taken as a word and found nothing. The spec names `hasattachments:`. | Only `has:attachment` was parsed. | `hasattachments:` / `hasattachment:` with `yes` or `true`. | `outlooks_attachment_form_is_a_filter_not_a_word` |
+| 8 | Mail read or flagged in Outlook stayed unread or unflagged here (the Inbox had 6 unread where Outlook had 2). | Outlook's delta link never reported these changes: `teams-probe mail-sync --delta-watch` watched it for 5 minutes, with and without `$orderby`, after a mail was marked unread in Outlook. | Each regular round also reads id, read state and flag of the folder's newest 100 messages (`MailApi::states`) and takes Outlook's values. A change of ours still queued keeps its value. Checked live: a mail marked read in Outlook showed read here within a minute. | `a_later_round_takes_read_and_flag_changed_in_outlook`, `states_carry_read_and_flag_and_skip_what_lacks_them` |
+| 8b | After bug 8's fix, the Inbox unread count fell to 0. | Those changes adjusted a folder count that Outlook had already counted them in. | After such changes, the folder's own count is read again from Outlook. | Same sync test |
 
 Checked live after the fixes: Mail connects at start, `mail.sqlite3` is created, folder unread counts match Outlook (Inbox, GOS-ALERTS, OTN-ALERTS, TEAMS_CHATS, ZAIN ALERTS), unread rows match Outlook's bold rows, the previews are on one line, and the times read like Outlook's.
 
@@ -35,10 +37,9 @@ Not a bug: Undo looked broken twice, but both times the click came after the 6 s
 
 ## Still to do
 
-Blocked: from 25 Dec, about 11:00 UTC, this machine's DNS stopped answering (port 53 times out on both the network's resolver and public resolvers; ping by IP works), so the app cannot reach Microsoft. Chrome still loads Outlook. Once DNS works again:
+DNS failed from about 11:00 to 13:00 UTC on 25 Dec and is back. Done since: bug 8, and paging through GOS-ALERTS (350 mail) with the count matching Outlook.
 
 1. On the real account, comparing with Outlook in Chrome:
-   - other folders and paging to the end of a long folder;
    - HTML mail, pictures (blocked, then shown), attachments, Open in Outlook;
    - Outlook search, and `hasattachments:yes`;
    - mark read/unread and flag/unflag, checked in Outlook, then set back;
