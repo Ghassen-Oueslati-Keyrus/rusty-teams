@@ -329,12 +329,26 @@ impl MailState {
                             error_kind(&error)
                         );
                     }
-                    this.update(cx, |this, cx| this.select(key, cx)).ok();
+                    this.update(cx, |this, cx| this.open_at(key, hit.row.message_id, cx))
+                        .ok();
                 })
                 .detach();
             }
-            _ => self.select(key, cx),
+            _ => self.open_at(key, hit.row.message_id, cx),
         }
+    }
+
+    /// Opens a conversation with `message_id` expanded too, as Outlook opens a search hit.
+    fn open_at(&mut self, key: String, message_id: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(key.as_str()) && !self.thread.is_empty() {
+            if self.expanded.insert(message_id.clone()) {
+                self.load_body(message_id, cx);
+                cx.notify();
+            }
+            return;
+        }
+        self.select(key, cx);
+        self.hit_message = Some(message_id);
     }
 }
 

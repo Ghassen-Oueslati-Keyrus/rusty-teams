@@ -101,3 +101,21 @@ fn a_hit_in_deleted_items_opens_its_conversation(cx: &mut TestAppContext) {
         assert_eq!(mail.thread()[0].subject, "Last chance: spring sale");
     });
 }
+
+/// Like Outlook, a hit in an older, read message of a conversation opens with that message
+/// expanded, not only the newest.
+#[gpui_kit::test]
+fn a_hit_in_an_older_message_opens_expanded(cx: &mut TestAppContext) {
+    let mail = opened(cx);
+    search(&mail, "extra hour", cx);
+    let hit = cx.update(|cx| mail.read(cx).search_hits()[0].row.message_id.clone());
+    mail.update(cx, |mail, cx| mail.open_hit(0, cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert!(mail.thread().len() > 1);
+        assert_ne!(mail.thread()[0].id, hit, "the hit is not the newest");
+        assert!(mail.is_expanded(&hit));
+        assert!(mail.is_expanded(&mail.thread()[0].id));
+    });
+}

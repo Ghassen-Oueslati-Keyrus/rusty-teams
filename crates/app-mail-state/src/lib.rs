@@ -88,6 +88,8 @@ pub struct MailState {
     selected: Option<String>,
     thread: Vec<MessageDetail>,
     expanded: HashSet<String>,
+    /// The message a search hit opened, expanded with the newest when its conversation shows.
+    pub(crate) hit_message: Option<String>,
     bodies: HashMap<String, Arc<PreparedBody>>,
     body_order: VecDeque<String>,
     loading_bodies: HashSet<String>,
@@ -198,6 +200,7 @@ impl MailState {
             selected: None,
             thread: Vec::new(),
             expanded: HashSet::new(),
+            hit_message: None,
             bodies: HashMap::new(),
             body_order: VecDeque::new(),
             loading_bodies: HashSet::new(),
@@ -1006,6 +1009,7 @@ impl MailState {
         self.selected = Some(key);
         self.thread.clear();
         self.expanded.clear();
+        self.hit_message = None;
         self.prefetch_next(cx);
         self.refresh_thread(cx);
         cx.notify();
@@ -1192,6 +1196,12 @@ impl MailState {
                         .collect();
                     if let Some(newest) = thread.first() {
                         open.push(newest.id.clone());
+                    }
+                    // Like Outlook, the message a search hit found opens too.
+                    if let Some(hit) = this.hit_message.take()
+                        && thread.iter().any(|message| message.id == hit)
+                    {
+                        open.push(hit);
                     }
                     this.expanded.extend(open);
                 }
