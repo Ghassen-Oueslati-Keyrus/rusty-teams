@@ -1,7 +1,6 @@
 //! Search in the list column: the filters under the box, a line on how far the search got,
 //! and the hits, matches marked and each with its folder.
 
-use app_base::format::{self, Zone};
 use app_mail_state::{MailState, OutlookSearch, SearchFilters, SearchScope, SearchSince};
 use app_ui_kit::widgets::icon;
 use chrono::NaiveDate;
@@ -189,7 +188,8 @@ pub(crate) fn hit_row(
 ) -> Stateful<Div> {
     let row = &hit.row;
     let unread = !row.is_read;
-    let time = format::list_time_label(mail::from_millis(row.received), today, Zone::Local);
+    // As the list dates its rows, and marks unread the same way.
+    let time = super::mail_list::row_time(row.received, today);
     h_flex()
         .id(SharedString::from(format!("mail-hit-{index}")))
         .debug_selector(|| "mail/search/hit".into())
@@ -204,9 +204,22 @@ pub(crate) fn hit_row(
                 .px(px(14.))
                 .py(px(6.))
                 .gap(px(1.))
+                .relative()
                 .cursor_pointer()
                 .when(selected, |row| row.bg(theme::selection()))
                 .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
+                .when(unread, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left(px(4.))
+                            .top(px(10.))
+                            .bottom(px(10.))
+                            .w(px(3.))
+                            .rounded(px(2.))
+                            .bg(theme::accent()),
+                    )
+                })
                 .child(
                     h_flex()
                         .gap(px(6.))
@@ -248,7 +261,12 @@ pub(crate) fn hit_row(
                                 .min_w_0()
                                 .truncate()
                                 .text_size(px(13.))
-                                .text_color(theme::text_soft())
+                                .when(unread, |subject| {
+                                    subject
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::accent_text())
+                                })
+                                .when(!unread, |subject| subject.text_color(theme::text_soft()))
                                 .child(subject_or_placeholder(&row.subject)),
                         )
                         .when_some(folder, |line, folder| {
