@@ -201,6 +201,8 @@ impl RailView {
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&sidebar, |_, _, cx| cx.notify()),
         ];
+        // fork: mail (the Inbox unread count; only the rail redraws for it)
+        observations.push(cx.observe_global::<state::mail_slot::MailUnread>(|_, cx| cx.notify()));
         let runs = runs_handle(cx);
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
@@ -284,7 +286,8 @@ impl Render for RailView {
         } else {
             None
         };
-        let items = rail_items(
+        // fork: mail (mut items)
+        let mut items = rail_items(
             activity_unread,
             unread_chats as usize,
             channel_dot,
@@ -292,6 +295,13 @@ impl Render for RailView {
             show_channels,
             calls,
             agents,
+        );
+        // fork: mail
+        let mail_unread = state::mail_slot::mail_unread(self.state.entity_id(), cx);
+        with_mail(
+            &mut items,
+            self.state.read(cx).mail_available(),
+            mail_unread,
         );
         v_flex()
             .debug_selector(|| "shell/islands/rail".into())
@@ -304,6 +314,64 @@ impl Render for RailView {
             .children(items.iter().map(|item| self.item(item, item.tab == active)))
     }
 }
+
+// fork: mail
+fn position(items: &[RailItem], tab: SidebarTab) -> Option<usize> {
+    items.iter().position(|item| item.tab == tab)
+}
+
+/// Mail sits under Calendar, as in the Teams rail where Outlook apps are pinned.
+fn with_mail(items: &mut Vec<RailItem>, available: bool, unread: u32) {
+    if !available {
+        return;
+    }
+    let after = position(items, SidebarTab::Calendar)
+        .or_else(|| position(items, SidebarTab::Channels))
+        .or_else(|| position(items, SidebarTab::Chats))
+        .map_or(items.len(), |index| index + 1);
+    items.insert(
+        after,
+        RailItem {
+            tab: SidebarTab::Mail,
+            label: tr("mail.title"),
+            shortcut_label: "Open Mail",
+            icon: IconName::Mail,
+            badge: count_badge_for(unread as usize),
+        },
+    );
+}
+
+#[cfg(test)]
+mod mail_rail_tests {
+    use super::{RailBadge, display_label, rail_items, with_mail};
+    use crate::views::sidebar::SidebarTab;
+
+    #[test]
+    fn mail_sits_under_calendar_and_only_when_available() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let mut items = rail_items(0, 0, false, true, true, true, None);
+        with_mail(&mut items, true, 4);
+        let tabs: Vec<SidebarTab> = items.iter().map(|item| item.tab).collect();
+        assert_eq!(
+            tabs,
+            [
+                SidebarTab::Activity,
+                SidebarTab::Chats,
+                SidebarTab::Channels,
+                SidebarTab::Calendar,
+                SidebarTab::Mail,
+                SidebarTab::Calls
+            ]
+        );
+        assert_eq!(display_label(&items[4]), "Mail");
+        assert_eq!(items[4].badge, RailBadge::Count(4));
+        let mut items = rail_items(0, 0, false, true, true, true, None);
+        with_mail(&mut items, false, 4);
+        assert!(items.iter().all(|item| item.tab != SidebarTab::Mail));
+    }
+}
+// fork: mail end
 
 #[cfg(test)]
 mod tests {

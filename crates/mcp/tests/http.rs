@@ -468,7 +468,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
+async fn lists_all_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -514,10 +514,13 @@ async fn lists_all_seventeen_tools_and_marks_reads_read_only() {
             "list_channels",
             "list_chats",
             "list_meetings",
+            "read_mail",
             "read_messages",
+            "recent_mail",
             "recent_messages",
             "remove_reaction",
             "schedule_wakeup",
+            "search_mail",
             "search_messages",
             "wait_for_event",
             "write_message"
@@ -1148,6 +1151,24 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
     .await;
     let error = result.err().expect("port is taken");
     assert!(error.to_string().contains("already in use"), "{error}");
+}
+
+// fork: mail
+#[tokio::test]
+async fn mail_tools_need_the_app_and_a_mail_is_never_written() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (is_error, text) = call(&client, "search_mail", json!({"query": "plan"})).await;
+    assert!(is_error);
+    assert!(text.contains("not supported"), "{text}");
+    let (is_error, text) = call(
+        &client,
+        "write_message",
+        json!({"conversation_id": "fork-mail:c1", "text": "Yes"}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("Outlook mail"), "{text}");
 }
 
 #[tokio::test]

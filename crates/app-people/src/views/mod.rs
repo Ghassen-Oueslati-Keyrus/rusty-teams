@@ -13,6 +13,7 @@ pub mod new_meeting_dialog;
 pub mod profile_card;
 pub mod section_dialog;
 pub mod switcher;
+mod switcher_mail; // fork: mail
 pub mod switcher_server;
 pub mod transfer_picker;
 

@@ -14,7 +14,12 @@ chatsvc.workspace = true
 chrono.workspace = true
 clap.workspace = true
 graph.workspace = true
+mail = { path = "../mail" } # fork: mail
 session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+
+# fork: mail
+[dev-dependencies]
+serde_json.workspace = true

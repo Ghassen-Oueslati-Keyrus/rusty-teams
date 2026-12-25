@@ -17,7 +17,9 @@ pub fn session_endpoint(session_id: &str, cx: &App) -> Option<agents::McpEndpoin
 }
 
 pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
-    crate::agent_api::chat_allowed(conversation_id, cx)
+    // fork: mail: a mail is not a chat to allow; the user chose the action on it.
+    crate::mail_share::conv_key(conversation_id).is_some()
+        || crate::agent_api::chat_allowed(conversation_id, cx)
 }
 
 pub fn allow_chat(conversation_id: &str, cx: &mut App) {

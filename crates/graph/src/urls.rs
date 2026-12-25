@@ -357,6 +357,84 @@ pub fn user_by_address(address: &str) -> String {
     )
 }
 
+// fork: mail
+pub fn mail_folder(folder: &str) -> String {
+    format!("{GRAPH}/v1.0/me/mailFolders/{}", segment(folder))
+}
+
+pub fn mail_folders() -> String {
+    format!("{GRAPH}/v1.0/me/mailFolders")
+}
+
+pub fn mail_child_folders(folder: &str) -> String {
+    format!("{}/childFolders", mail_folder(folder))
+}
+
+pub fn mail_delta(folder: &str, fields: &str, since: &str) -> String {
+    format!(
+        "{}/messages/delta?$select={fields}&$filter=receivedDateTime%20ge%20{since}&$orderby=receivedDateTime%20desc",
+        mail_folder(folder)
+    )
+}
+
+pub fn mail_states(folder: &str, top: usize) -> String {
+    format!(
+        "{}/messages?$select=id,isRead,flag&$orderby=receivedDateTime%20desc&$top={top}",
+        mail_folder(folder)
+    )
+}
+
+pub fn mail_older(folder: &str, fields: &str, before: &str, top: usize) -> String {
+    format!(
+        "{}/messages?$select={fields}&$filter=receivedDateTime%20lt%20{before}&$orderby=receivedDateTime%20desc&$top={top}",
+        mail_folder(folder)
+    )
+}
+
+pub fn mail_message(message: &str) -> String {
+    format!("{GRAPH}/v1.0/me/messages/{}", segment(message))
+}
+
+pub fn mail_move(message: &str) -> String {
+    format!("{}/move", mail_message(message))
+}
+
+pub fn mail_messages() -> String {
+    format!("{GRAPH}/v1.0/me/messages")
+}
+
+/// `createReply`, `createReplyAll` or `createForward` of a message.
+pub fn mail_create_response(message: &str, action: &str) -> String {
+    format!("{}/{action}", mail_message(message))
+}
+
+pub fn mail_send_draft(message: &str) -> String {
+    format!("{}/send", mail_message(message))
+}
+
+pub fn mail_attachments(message: &str) -> String {
+    format!("{}/attachments", mail_message(message))
+}
+
+pub fn mail_attachment(message: &str, attachment: &str) -> String {
+    format!("{}/{}", mail_attachments(message), segment(attachment))
+}
+
+pub fn mail_attachment_upload_session(message: &str) -> String {
+    format!("{}/createUploadSession", mail_attachments(message))
+}
+
+/// Outlook's own search (KQL) over the mailbox, or one folder.
+pub fn mail_search(folder: Option<&str>, fields: &str, kql: &str, top: usize) -> String {
+    let base = match folder {
+        Some(folder) => format!("{}/messages", mail_folder(folder)),
+        None => mail_messages(),
+    };
+    let search = segment(&format!("\"{kql}\""));
+    format!("{base}?$search={search}&$select={fields}&$top={top}")
+}
+// fork: mail end
+
 #[cfg(test)]
 mod tests {
     use super::*;

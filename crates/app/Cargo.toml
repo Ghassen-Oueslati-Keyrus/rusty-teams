@@ -30,6 +30,7 @@ app-agents.workspace = true
 app-base.workspace = true
 app-calendar-state.workspace = true
 app-calendar.workspace = true
+app-mail = { path = "../app-mail" } # fork: mail
 app-call-model.workspace = true
 app-call.workspace = true
 app-cards.workspace = true
@@ -55,6 +56,7 @@ log = "0.4"
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
+mail = { path = "../mail" } # fork: mail
 teams-core.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

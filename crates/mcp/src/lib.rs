@@ -28,6 +28,7 @@ pub use source::{
     LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
     ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+pub use source::{MailSummary, MailText}; // fork: mail
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {

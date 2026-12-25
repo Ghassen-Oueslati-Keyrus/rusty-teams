@@ -29,6 +29,7 @@ use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
+use super::shortcuts::OpenMail; // fork: mail
 use super::shortcuts::{
     ClearChatFilters, DeclineCall, FilterMeetingChats, FilterMutedChats, FilterNonMeetingChats,
     FilterUnreadChats, FindInChat, HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest,
@@ -292,6 +293,7 @@ pub struct AppShell {
     manage_team_page: Entity<ManageTeamPage>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
+    mail: crate::mail_shell::MailSlot, // fork: mail
     calls_shown: bool,
     shown_quick_view: Option<QuickView>,
     conversation: Entity<ConversationView>,
@@ -337,7 +339,11 @@ pub struct AppShell {
 }
 
 fn covers_conversation(tab: SidebarTab) -> bool {
-    matches!(tab, SidebarTab::Calendar | SidebarTab::Calls)
+    // fork: mail (Mail covers the conversation like Calendar)
+    matches!(
+        tab,
+        SidebarTab::Calendar | SidebarTab::Calls | SidebarTab::Mail
+    )
 }
 
 fn shell_event(event: &AppEvent) -> bool {
@@ -365,6 +371,24 @@ fn shell_event(event: &AppEvent) -> bool {
 }
 
 impl AppShell {
+    // fork: mail
+    pub(crate) fn open_mail_conversation(&mut self, conv_key: String, cx: &mut Context<Self>) {
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.open_tab(SidebarTab::Mail, cx));
+        self.mail.open_conversation(conv_key, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn mail_slot(&self) -> &crate::mail_shell::MailSlot {
+        &self.mail
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sidebar_for_tests(&self) -> &Entity<SidebarView> {
+        &self.sidebar
+    }
+    // fork: mail end
+
     #[cfg(test)]
     pub(crate) fn switcher_open(&self) -> bool {
         self.switcher.is_some()
@@ -396,7 +420,9 @@ impl AppShell {
     }
 
     fn leave_calendar_on_selection(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
+        let tab = self.sidebar.read(cx).tab();
+        if tab != SidebarTab::Calendar && tab != SidebarTab::Mail {
+            // fork: mail (also leaves Mail for a chat opened from elsewhere)
             return;
         }
         let selection = self.state.read(cx).selection.clone();
@@ -540,6 +566,9 @@ impl AppShell {
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar {
                         this.restore_focus(window, cx);
                     }
+                    if this.sidebar.read(cx).tab() == SidebarTab::Mail {
+                        this.mail.focus(window, cx); // fork: mail
+                    }
                     cx.notify();
                 }
                 SidebarEvent::NewChannelPost => this.conversation.update(cx, |conversation, cx| {
@@ -674,6 +703,7 @@ impl AppShell {
             manage_team_page,
             calls_page,
             calendar_shown: false,
+            mail: Default::default(), // fork: mail
             calls_shown: false,
             shown_quick_view: None,
             conversation,
@@ -758,6 +788,7 @@ impl AppShell {
                 this.starting_hidden = false;
             });
         }
+        crate::mail_shell::register_switch_hooks(&shell.state, cx); // fork: mail
         if let Some(query) = switcher_query {
             shell.toggle_switcher(&query, window, cx);
         }
@@ -1113,6 +1144,11 @@ impl AppShell {
         message_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        // fork: mail: an agent run on a mail opens that conversation in Mail.
+        if let Some(conv_key) = state::mail_share::conv_key(conversation_id) {
+            self.open_mail_conversation(conv_key.to_owned(), cx);
+            return true;
+        }
         let state = self.state.read(cx);
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
         let Some(selection) = selection else {
@@ -1540,6 +1576,11 @@ impl AppShell {
                     }),
             )
             .child(match () {
+                // fork: mail
+                _ if self.mail.shown() => self
+                    .mail
+                    .element()
+                    .unwrap_or_else(|| div().into_any_element()),
                 _ if calls_open => self
                     .calls_page
                     .clone()
@@ -1648,16 +1689,18 @@ impl Render for AppShell {
         let splash = self.render_splash(window, cx);
         let calendar_open = calendar_tab;
         let calls_open = calls_tab;
-        let show_sidebar = !calendar_open && !calls_open;
+        let mail_open = self.sidebar.read(cx).tab() == SidebarTab::Mail; // fork: mail
+        let show_sidebar = !calendar_open && !calls_open && !mail_open; // fork: mail
         let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
         self.sync_shown(
             calendar_open,
             calls_open,
-            calendar_open || calls_open || quick_view_open || manage_team_open,
+            calendar_open || calls_open || quick_view_open || manage_team_open || mail_open, // fork: mail
             cx,
         );
+        self.mail.sync_shown(mail_open, &self.state, cx); // fork: mail
         let show_apps = rail_folded.then(|| self.show_apps_button(cx));
         let downloads = downloads_button(&self.state, window, cx);
         let settings_more = settings_more_button(&self.state, window, cx);
@@ -1785,6 +1828,14 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_agents(cx));
+            }))
+            // fork: mail
+            .on_action(cx.listener(|this, _: &OpenMail, window, cx| {
+                this.close_lightbox(window, cx);
+                if this.state.read(cx).mail_available() {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.open_tab(SidebarTab::Mail, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenChatsTab, window, cx| {
                 this.close_lightbox(window, cx);

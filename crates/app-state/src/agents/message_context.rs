@@ -53,7 +53,32 @@ pub fn message_line(state: &AppState, conversation_id: &str, message_id: &str) -
         .map(str::to_owned)
 }
 
+// fork: mail
+fn mail_context(conversation_id: &str, message_id: &str) -> Option<MessageContext> {
+    let mail = crate::mail_share::agent_context(conversation_id, message_id)?;
+    Some(MessageContext {
+        sender: mail.sender,
+        chat: mail.chat,
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.to_owned(),
+        message: mail.message,
+        thread: mail
+            .thread
+            .into_iter()
+            .map(|earlier| ThreadMessage {
+                sender: earlier.sender,
+                text: earlier.text,
+                time: earlier.time,
+            })
+            .collect(),
+    })
+}
+// fork: mail end
+
 pub fn build(state: &AppState, conversation_id: &str, message_id: &str) -> Option<MessageContext> {
+    if crate::mail_share::conv_key(conversation_id).is_some() {
+        return mail_context(conversation_id, message_id); // fork: mail
+    }
     let record = state
         .store
         .messages_by_id(conversation_id, &[message_id.to_owned()])

@@ -20,6 +20,9 @@ mod linux_park;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
+mod mail_shell; // fork: mail
+#[cfg(test)]
+mod mail_wiring_tests; // fork: mail
 mod quit;
 mod sign_out;
 mod views;

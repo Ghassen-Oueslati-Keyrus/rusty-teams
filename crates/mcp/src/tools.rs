@@ -156,6 +156,39 @@ pub struct SearchMessagesParams {
     pub limit: Option<usize>,
 }
 
+// fork: mail
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SearchMailParams {
+    /// Words to search the user's cached mail for (subject, sender, preview and downloaded
+    /// bodies).
+    pub query: String,
+    /// Maximum number of hits, newest first. Default 20, max 100.
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RecentMailParams {
+    /// inbox (default), drafts, sentitems, archive, deleteditems, junkemail, or a folder name.
+    pub folder: Option<String>,
+    /// Only unread mail.
+    pub unread_only: Option<bool>,
+    /// Maximum number of mails, newest first. Default 30, max 100.
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadMailParams {
+    /// message_id from search_mail or recent_mail.
+    pub message_id: String,
+}
+
+const DEFAULT_MAIL_LIMIT: usize = 30;
+/// Agent runs on a mail use this conversation id (`state::mail_share`).
+const MAIL_CONVERSATION_PREFIX: &str = "fork-mail:";
+const MAIL_MCP_OFF: &str = "agent access is turned off (enable it in rusty-teams Settings > MCP)";
+const MAIL_NOT_WRITABLE: &str = "this conversation is an Outlook mail, not a Teams chat: rusty-teams does not write mail for agents. Give the reply text as your final answer; the user sends it from Mail";
+// fork: mail end
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WriteMessageParams {
     /// Raw conversation id as returned by list_chats or list_channels.
@@ -821,6 +854,9 @@ impl TeamsTools {
                 params.session_id.as_deref().unwrap_or_default(),
             ),
         ])?;
+        if params.conversation_id.starts_with(MAIL_CONVERSATION_PREFIX) {
+            return Err(MAIL_NOT_WRITABLE.to_owned()); // fork: mail
+        }
         let store = self.store()?;
         let kind = self.readable_kind(&store, &params.conversation_id)?;
         if !self.hub.policy().can_write(kind, &params.conversation_id) {
@@ -1259,6 +1295,78 @@ impl TeamsTools {
             Err(error) => Err(failure(error)),
         }
     }
+
+    // fork: mail
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Search the user's Outlook mail, newest first: the copy rusty-teams keeps, so mail it never synced is not included. Only when the user turned on Mail settings > Agents can read mail. Returns message_id, conversation_key, folder, from, from_address, subject, received (RFC 3339), preview, unread, flagged, has_attachments. Read one with read_mail. Nothing here sends, moves or deletes mail."
+    )]
+    async fn search_mail(
+        &self,
+        Parameters(params): Parameters<SearchMailParams>,
+    ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
+        ensure_short(&[("query", &params.query)])?;
+        let limit = params
+            .limit
+            .unwrap_or(DEFAULT_SEARCH_LIMIT)
+            .clamp(1, MAX_SEARCH_LIMIT);
+        let hits = self
+            .source
+            .mail_search(params.query, limit)
+            .await
+            .map_err(failure)?;
+        Ok(render(json!({ "mails": hits })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "The newest mail of one Outlook folder (inbox by default), newest first, from the copy rusty-teams keeps. Only when the user turned on Mail settings > Agents can read mail. Returns the same fields as search_mail. Read one with read_mail."
+    )]
+    async fn recent_mail(
+        &self,
+        Parameters(params): Parameters<RecentMailParams>,
+    ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
+        if let Some(folder) = &params.folder {
+            ensure_short(&[("folder", folder)])?;
+        }
+        let limit = params
+            .limit
+            .unwrap_or(DEFAULT_MAIL_LIMIT)
+            .clamp(1, MAX_SEARCH_LIMIT);
+        let mails = self
+            .source
+            .mail_recent(params.folder, params.unread_only.unwrap_or(false), limit)
+            .await
+            .map_err(failure)?;
+        Ok(render(json!({ "mails": mails })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Read one mail by its message_id: the fields of search_mail plus to, cc, files and text (the body as plain text; when the body was never downloaded, the preview and body_cached false). Only when the user turned on Mail settings > Agents can read mail. Reading here does not mark the mail read."
+    )]
+    async fn read_mail(
+        &self,
+        Parameters(params): Parameters<ReadMailParams>,
+    ) -> Result<String, String> {
+        if !self.hub.policy().enabled {
+            return Err(MAIL_MCP_OFF.to_owned());
+        }
+        ensure_short(&[("message_id", &params.message_id)])?;
+        let mail = self
+            .source
+            .mail_read(params.message_id)
+            .await
+            .map_err(failure)?;
+        Ok(render(json!(mail)))
+    }
+    // fork: mail end
 
     fn store(&self) -> Result<Arc<Store>, String> {
         self.source.store().map_err(failure)

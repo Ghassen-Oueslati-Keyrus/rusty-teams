@@ -540,8 +540,17 @@ fn account_paths(data_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_account_entry(name: &str) -> bool {
-    ACCOUNT_ENTRIES.contains(&name) || cache_suffix(name).is_some()
+    ACCOUNT_ENTRIES.contains(&name) || cache_suffix(name).is_some() || is_mail_database(name) // fork: mail
 }
+
+// fork: mail
+/// The mail database and its SQLite sidecars (`docs/fork-mail.md`).
+fn is_mail_database(name: &str) -> bool {
+    mail::mail_database_files(Path::new(""))
+        .iter()
+        .any(|path| path.as_os_str() == name)
+}
+// fork: mail end
 
 /// For an org cache file, what follows `.sqlite3`: empty for the database itself.
 fn cache_suffix(name: &str) -> Option<&str> {
@@ -828,6 +837,32 @@ mod tests {
             assert!(is_account_entry(name), "{name}");
         }
     }
+
+    // fork: mail
+    #[test]
+    fn the_mail_database_and_its_journal_belong_to_the_account() {
+        for name in [
+            "mail.sqlite3",
+            "mail.sqlite3-wal",
+            "mail.sqlite3-shm",
+            "mail.sqlite3-journal",
+        ] {
+            assert!(is_account_entry(name), "{name}");
+        }
+        for name in ["mail.sqlite3.bak", "mail", "mailx.sqlite3"] {
+            assert!(!is_account_entry(name), "{name}");
+        }
+        let root = tempfile::tempdir().unwrap();
+        for name in ["mail.sqlite3", "mail.sqlite3-wal", "diagnostics.log"] {
+            std::fs::write(root.path().join(name), b"x").unwrap();
+        }
+        let removed: Vec<String> = account_paths(root.path())
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(removed, ["mail.sqlite3", "mail.sqlite3-wal"]);
+    }
+    // fork: mail end
 
     #[test]
     fn logs_and_shared_caches_stay() {

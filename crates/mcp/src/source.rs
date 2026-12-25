@@ -157,6 +157,39 @@ pub struct EncodedImage {
     pub height: u32,
 }
 
+// fork: mail
+/// One mail as the mail tools list it. Read from the app's own copy of the mailbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MailSummary {
+    pub message_id: String,
+    pub conversation_key: String,
+    pub folder: String,
+    pub from: String,
+    pub from_address: String,
+    pub subject: String,
+    /// RFC 3339.
+    pub received: String,
+    pub preview: String,
+    pub unread: bool,
+    pub flagged: bool,
+    pub has_attachments: bool,
+}
+
+/// One mail with its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MailText {
+    #[serde(flatten)]
+    pub summary: MailSummary,
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    /// The body as plain text, or the preview when the body was never downloaded.
+    pub text: String,
+    pub body_cached: bool,
+    /// File names, when the app knows them.
+    pub files: Vec<String>,
+}
+// fork: mail end
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
@@ -211,4 +244,23 @@ pub trait TeamsSource: Send + Sync + 'static {
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
     }
+
+    // fork: mail
+    fn mail_search(&self, _query: String, _limit: usize) -> SourceFuture<'_, Vec<MailSummary>> {
+        Box::pin(async { Err(SourceError::Unsupported("mail")) })
+    }
+
+    fn mail_recent(
+        &self,
+        _folder: Option<String>,
+        _unread_only: bool,
+        _limit: usize,
+    ) -> SourceFuture<'_, Vec<MailSummary>> {
+        Box::pin(async { Err(SourceError::Unsupported("mail")) })
+    }
+
+    fn mail_read(&self, _message_id: String) -> SourceFuture<'_, MailText> {
+        Box::pin(async { Err(SourceError::Unsupported("mail")) })
+    }
+    // fork: mail end
 }

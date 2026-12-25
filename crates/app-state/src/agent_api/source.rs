@@ -48,6 +48,18 @@ impl AppSource {
     }
 }
 
+impl AppSource {
+    /// fork: mail: the mailbox is the home org's; a guest org's tools do not reach it.
+    fn home_org(&self) -> Result<(), SourceError> {
+        match self.engine() {
+            Ok(engine) if engine.remote().session().tenant().is_some() => Err(SourceError::Failed(
+                "mail is not available while a guest org is open".to_owned(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl TeamsSource for AppSource {
     fn store(&self) -> Result<Arc<Store>, SourceError> {
         Ok(self.store.clone())
@@ -213,6 +225,34 @@ impl TeamsSource for AppSource {
                 .collect())
         })
     }
+
+    // fork: mail
+    fn mail_search(&self, query: String, limit: usize) -> SourceFuture<'_, Vec<mcp::MailSummary>> {
+        Box::pin(async move {
+            self.home_org()?;
+            crate::mail_share::search(&query, limit)
+        })
+    }
+
+    fn mail_recent(
+        &self,
+        folder: Option<String>,
+        unread_only: bool,
+        limit: usize,
+    ) -> SourceFuture<'_, Vec<mcp::MailSummary>> {
+        Box::pin(async move {
+            self.home_org()?;
+            crate::mail_share::recent(folder.as_deref(), unread_only, limit)
+        })
+    }
+
+    fn mail_read(&self, message_id: String) -> SourceFuture<'_, mcp::MailText> {
+        Box::pin(async move {
+            self.home_org()?;
+            crate::mail_share::read(&message_id)
+        })
+    }
+    // fork: mail end
 
     fn create_meeting(&self, draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async move {

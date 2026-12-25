@@ -122,6 +122,14 @@ opt-level = 1
 [profile.release.package.app-calendar]
 opt-level = 1
 
+# fork: mail
+[profile.release.package.app-mail]
+opt-level = 1
+
+[profile.release.package.app-mail-state]
+opt-level = 1
+# fork: mail end
+
 [profile.release.package.app-composer]
 opt-level = 1
 

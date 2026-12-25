@@ -65,6 +65,9 @@ use crate::single_instance;
 use crate::views::app_hooks;
 use app_base::notify::wake::{self, Waker};
 
+#[path = "center/mail_toast.rs"]
+mod mail_toast; // fork: mail
+
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
 /// A sleep across a suspend can run on after resume, so this bounds how late a meeting
@@ -221,6 +224,8 @@ impl NotificationCenter {
         let appearance_observation = cx.observe_global::<ActiveAppearance>(|this, cx| {
             this.apply_app_icon(active_appearance::current(cx).app_icon, cx)
         });
+        cx.observe_global::<state::mail_slot::MailArrivals>(|this, cx| this.present_new_mail(cx))
+            .detach(); // fork: mail
         let locale_observation = cx.observe_global::<ActiveLocale>(|this, cx| {
             // Locale changes the presence title; force a tray sync.
             this.last_tray_presence = None;
@@ -2427,7 +2432,8 @@ impl NotificationCenter {
     }
 
     pub fn activate(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.is_dismissed(id) {
+        // fork: mail (a mail toast opens Mail): `|| self.activate_mail(id, cx)`
+        if self.is_dismissed(id) || self.activate_mail(id, cx) {
             return;
         }
         if let Some((org, conversation_id)) = self
