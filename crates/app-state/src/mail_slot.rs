@@ -15,6 +15,25 @@ impl AppState {
     pub fn mail_available(&self) -> bool {
         self.orgs.active_guest().is_none() && self.mode.capabilities().mail()
     }
+
+    /// The account's mail database: next to the chat cache `--database` names, else in the
+    /// account's data folder, where the default chat cache lives too. `database` is only set
+    /// by the flag, so a normal run would otherwise keep Mail in memory. None in demo.
+    pub fn mail_database(&self) -> Option<std::path::PathBuf> {
+        if self.mode.demo {
+            return None;
+        }
+        match self.database.as_deref() {
+            Some(cache) => Some(cache.parent().map_or_else(
+                || std::path::PathBuf::from(mail::MAIL_DATABASE_FILE),
+                |folder| folder.join(mail::MAIL_DATABASE_FILE),
+            )),
+            None => self
+                .account
+                .data_local_dir()
+                .map(|folder| folder.join(mail::MAIL_DATABASE_FILE)),
+        }
+    }
 }
 
 /// The Inbox unread count of each org's Mail. A global of its own, so a change redraws only

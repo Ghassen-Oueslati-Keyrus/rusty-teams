@@ -200,7 +200,7 @@ impl MailState {
         .detach();
     }
 
-    fn check_outlook_rights(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn check_outlook_rights(&mut self, cx: &mut Context<Self>) {
         let (Some(api), Some(store)) = (self.api.clone(), self.store.clone()) else {
             return;
         };

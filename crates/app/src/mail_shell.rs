@@ -100,7 +100,7 @@ fn read_cached_badge(state: &Entity<AppState>, cx: &mut App) {
         state::mail_slot::set_mail_unread(id, count, cx);
         return;
     }
-    let Some(path) = app.database.as_deref().map(app_mail::mail_database_path) else {
+    let Some(path) = app.mail_database() else {
         return;
     };
     let reading = cx.background_spawn(async move { mail::cached_inbox_unread(&path) });
@@ -129,13 +129,7 @@ pub(crate) fn register_switch_hooks(state: &Entity<AppState>, cx: &mut Context<A
             let app = app.upgrade()?;
             let (available, database) = {
                 let app = app.read(cx);
-                (
-                    app.mail_available(),
-                    app.database
-                        .as_deref()
-                        .filter(|_| !app.mode.demo)
-                        .map(app_mail::mail_database_path),
-                )
+                (app.mail_available(), app.mail_database())
             };
             if !available {
                 return None;

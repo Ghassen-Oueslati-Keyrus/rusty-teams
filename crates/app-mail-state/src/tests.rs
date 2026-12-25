@@ -330,3 +330,60 @@ fn the_next_two_bodies_wait_ready_and_no_more(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A signed-in run opens the app on Mail before sign-in has made the engine (the app restores
+/// the last view). Mail must connect once the engine arrives, not stay offline for good.
+#[gpui_kit::test]
+fn mail_shown_before_sign_in_connects_when_the_engine_arrives(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mode = Mode {
+        read_only: true,
+        ..Mode::default()
+    };
+    let app = cx.update(|cx| {
+        cx.new(|_| {
+            let mut state = AppState::new(store.clone(), mode);
+            state.database = Some(folder.path().join("cache.sqlite3"));
+            state
+        })
+    });
+    let mail = cx.update(|cx| mail(&app, cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(mail.read(cx).api.is_none(), "no engine yet"));
+
+    app.update(cx, |state, cx| {
+        state.engine = Some(state::app_state::test_engine(store));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert!(mail.read(cx).api.is_some(), "connected on the engine"));
+}
+
+/// `database` is set only by `--database`: a normal run keeps Mail in the account's data
+/// folder, next to its chat cache, not in memory.
+#[gpui_kit::test]
+fn mail_is_kept_on_disk_without_the_database_flag(cx: &mut TestAppContext) {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+    cx.update(|cx| {
+        let state = app.read(cx);
+        let expected = state
+            .account
+            .data_local_dir()
+            .map(|folder| folder.join(MAIL_DATABASE_FILE));
+        assert!(expected.is_some());
+        assert_eq!(state.mail_database(), expected);
+    });
+    app.update(cx, |state, _| {
+        state.database = Some("/data/a/cache.sqlite3".into())
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            app.read(cx).mail_database(),
+            Some(mail_database_path(Path::new("/data/a/cache.sqlite3")))
+        )
+    });
+    let demo = demo_app(cx);
+    cx.update(|cx| assert_eq!(demo.read(cx).mail_database(), None));
+}

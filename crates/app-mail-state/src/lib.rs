@@ -146,24 +146,38 @@ pub fn mail_database_path(database: &Path) -> PathBuf {
     )
 }
 
+/// Outlook for this org's Mail: none in demo, in a guest org, or before sign-in made the engine.
+fn mail_api(state: &AppState) -> Option<Arc<Api>> {
+    if state.mode.demo || !state.mail_available() {
+        return None;
+    }
+    let engine = state.engine.as_ref()?;
+    Some(Arc::new(Limited::new(Graph::new(
+        engine.remote().session().clone(),
+    ))))
+}
+
 impl MailState {
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let state = app.read(cx);
         let mode = state.mode;
-        let database = state.database.as_deref().map(mail_database_path);
+        let database = state.mail_database();
         let online = matches!(state.connection, ConnectionState::Online);
-        let api = if mode.demo || !state.mail_available() {
-            None
-        } else {
-            state
-                .engine
-                .as_ref()
-                .map(|engine| Arc::new(Limited::new(Graph::new(engine.remote().session().clone()))))
-        };
+        let api = mail_api(state);
         let observer = cx.observe(app, |this: &mut Self, app, cx| {
-            let online = matches!(app.read(cx).connection, ConnectionState::Online);
-            if online && !this.online {
-                this.online = true;
+            let state = app.read(cx);
+            let online = matches!(state.connection, ConnectionState::Online);
+            // Mail shown at start opens before sign-in has made the engine: it connects
+            // when the engine arrives.
+            let connected = this.api.is_none() && {
+                this.api = mail_api(state);
+                this.api.is_some()
+            };
+            if connected && this.store.is_some() {
+                this.check_outlook_rights(cx);
+            }
+            if connected || (online && !this.online) {
+                this.online = online;
                 this.poll_now(cx);
             }
             this.online = online;
