@@ -1,8 +1,8 @@
-# Mail QA pass, 25 Dec 2026 (paused)
+# Mail QA pass, 25 Dec 2026
 
 I ran the app against the owner's real mailbox and compared it with Outlook on the web in Chrome. Screenshots of real mail stayed in the scratchpad and were deleted. Nothing in this file comes from real mail.
 
-## Bugs found and fixed (not yet committed)
+## Bugs found and fixed
 
 | # | Bug | Cause | Fix | Test |
 |---|---|---|---|---|
@@ -10,10 +10,20 @@ I ran the app against the owner's real mailbox and compared it with Outlook on t
 | 2 | Mail kept its cache in memory in a normal run, so nothing was saved and every start downloaded everything again. | `AppState.database` is set only by `--database`. | New `AppState::mail_database()` in `app-state/src/mail_slot.rs` (fork file). Without the flag it uses the account's data folder, next to `cache.sqlite3`. Used by `MailState::new`, the rail unread count and the Ctrl+K hook (`app/src/mail_shell.rs`). Sign-out already removes the file. | `mail_is_kept_on_disk_without_the_database_flag` |
 | 3 | A row whose preview had line breaks (for example a quarantine digest) printed on two lines and overlapped the next row. | Outlook's `bodyPreview` keeps line breaks. | `one_line()` in `mail/src/mail_store.rs`, on write and on read. Mail cached before the fix displays correctly too. | `a_preview_with_line_breaks_shows_on_one_line` |
 | 4 | Row times did not match Outlook: "Thu" where Outlook shows "Thu 5:49 PM". | The list used upstream's Teams chat format. | `row_time()` in `app-mail/src/views/mail_list.rs`: the time today; weekday and time up to 3 days old; then weekday and date; the year for other years. Also used for collapsed messages in a conversation. | `mail_rows_date_as_outlook_does` |
+| 5 | Closing a reply that nobody wrote in kept it as a draft and saved it to Outlook Drafts. Outlook throws it away. | `close_compose` always kept the draft. | `ComposeSession.untouched`: a new answer is untouched until an edit or a file, and closing an untouched one discards it. A draft reopened from the drafts is never discarded. Without Outlook, discarding only removes this device's copy. | `a_reply_closed_unwritten_leaves_no_draft` |
+| 5b | A draft discarded while Outlook was still creating it left Outlook's copy in Drafts (`link_server_draft` found no row and the new draft was forgotten). | Race between discard and the first save. | `save_to_outlook` moves that copy to Deleted Items, as Discard does. | `a_draft_discarded_while_outlook_makes_it_is_thrown_away_there_too` |
+| 6 | While an answer was open, the Reply row disappeared, so Mark as unread moved under the pointer that had just clicked Reply. | `reply_bar` returned nothing while answering. | The row stays, with Reply, Reply all and Forward disabled. | Checked in the demo |
+| 7 | Search: Outlook's `hasattachments:yes` was taken as a word and found nothing. The spec names `hasattachments:`. | Only `has:attachment` was parsed. | `hasattachments:` / `hasattachment:` with `yes` or `true`. | `outlooks_attachment_form_is_a_filter_not_a_word` |
 
 Checked live after the fixes: Mail connects at start, `mail.sqlite3` is created, folder unread counts match Outlook (Inbox, GOS-ALERTS, OTN-ALERTS, TEAMS_CHATS, ZAIN ALERTS), unread rows match Outlook's bold rows, the previews are on one line, and the times read like Outlook's.
 
 Bug 4 uncertainty: the 3-day limit comes from what Outlook showed (Tuesday with a time, Monday with a date, on a Friday). It could be a 72-hour limit instead; a Tuesday mail before the current hour would tell the two apart.
+
+How bug 5 was found: on the real account, a click meant for Mark as unread hit Reply (the "Connecting…" banner had moved the toolbar), and another flagged the mail. Nothing reached Outlook, because DNS had failed by then. The stray draft was discarded and the mail unflagged in the app, so the local queue is empty and Outlook's Drafts are empty.
+
+Checked in the demo with no problems: search with highlights and filter chips, the draft-only Done flow, Archive with Undo (the notice and its Undo last 6 s, like every app notice), Mail settings, the ungrouped list, and Mail painting from disk at start with no spinner.
+
+Not a bug: Undo looked broken twice, but both times the click came after the 6 s notice had gone.
 
 ## Differences from Outlook, not fixed (outside the spec, or open to choice)
 
@@ -21,17 +31,19 @@ Bug 4 uncertainty: the 3-day limit comes from what Outlook showed (Tuesday with 
 - Focused/Other tabs and Today/Yesterday headings: not in the spec.
 - Folders: Outlook shows Notes and hides Outbox; we show Outbox and hide Notes. Outlook also has Favorites and lets the owner reorder folders.
 - Outlook shows attachment chips under a row; we show a paperclip only.
+- In search results, every hit of the open conversation is highlighted; Outlook highlights only the hit you clicked.
 
 ## Still to do
 
-1. Run the whole affected test set (`cargo t -- mail mail_shell crate_layers layout_guard locale`), then commit the 4 fixes, one topic per commit.
-2. Continue QA on the real account, comparing with Outlook in Chrome:
-   - folders other than Inbox, paging to the end of a long folder;
-   - reading: HTML mail, pictures (blocked, then shown), attachments, Open in Outlook;
-   - search (local and Outlook) and the typed filters;
-   - things that can be undone: mark read/unread, flag/unflag, checked in Outlook, then set back;
-   - New mail, Reply, Forward to the test address, Done → in Outlook Drafts with the "Rusty Teams" category, then discard;
-   - Mail settings; the Agents menu with the stand-in agent; the MCP tools with the setting on and off;
-   - offline and back online; restart, where Mail should paint from disk with no spinner.
-3. Run the same flows in `--demo`, for the writes that must not touch the real mailbox (move, delete, send).
-4. Fix whatever comes up, add the results to `docs/fork-mail.md`, and get a fresh review of the fixes.
+Blocked: from 25 Dec, about 11:00 UTC, this machine's DNS stopped answering (port 53 times out on both the network's resolver and public resolvers; ping by IP works), so the app cannot reach Microsoft. Chrome still loads Outlook. Once DNS works again:
+
+1. On the real account, comparing with Outlook in Chrome:
+   - other folders and paging to the end of a long folder;
+   - HTML mail, pictures (blocked, then shown), attachments, Open in Outlook;
+   - Outlook search, and `hasattachments:yes`;
+   - mark read/unread and flag/unflag, checked in Outlook, then set back;
+   - a reply to the test address, Done → in Outlook Drafts with the "Rusty Teams" category, then discard;
+   - Reply, then close without writing: nothing in Outlook Drafts or Deleted Items beyond the discarded copy;
+   - the Agents menu with the stand-in agent; the MCP tools with the setting on and off;
+   - offline, then back online.
+2. Add the results to `docs/fork-mail.md`, and get a fresh review of the fixes since `aa946f48`.
