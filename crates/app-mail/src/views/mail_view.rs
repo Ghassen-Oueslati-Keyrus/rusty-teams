@@ -533,10 +533,11 @@ impl MailView {
             pane.child(back_button(mail_entity, false))
         })
         .child(
-            h_flex()
+            // Two fixed rows: one row that wraps moves the triage buttons whenever a label
+            // changes width (Mark as read, Unflag), under the pointer that just clicked.
+            v_flex()
                 .flex_none()
-                .flex_wrap()
-                .items_center()
+                .items_start()
                 .children(replies)
                 .children(toolbar),
         )
