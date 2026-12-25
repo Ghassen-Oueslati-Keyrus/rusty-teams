@@ -200,10 +200,10 @@ impl MailView {
                     mail.update(cx, |mail, cx| mail.set_search_text(text, cx));
                 }
                 InputEvent::PressEnter { .. } => {
-                    // Enter opens the first hit and leaves the box for the arrow keys.
+                    // Enter leaves the box for the arrow keys; Down opens the first hit. As in
+                    // Outlook, it opens nothing itself: opening marks the mail read.
                     if !mail.read(cx).search_hits().is_empty() {
-                        this.hit_cursor = Some(0);
-                        mail.update(cx, |mail, cx| mail.open_hit(0, cx));
+                        this.hit_cursor = None;
                         window.focus(&this.focus, cx);
                     }
                 }

@@ -135,7 +135,7 @@ After the Done button, agents and MCP (`git diff --numstat --diff-filter=M origi
 
 - The box above the list (`/` focuses it, Esc clears it). Hits replace the list while it has
   text or a filter: this device's first, newest first, then what only Outlook found (a cloud
-  mark). Each shows its folder; matches are bold. Enter opens the first; the arrow keys move
+  mark). Each shows its folder; matches are bold. Enter moves to the results without opening one (as Outlook; opening marks read), the arrow keys move
   through the hits and open them.
 - Filters: all folders or this one, unread, flagged, attachments, a time span. The typed forms
   do the same and more. Outlook's KQL cannot ask for read state or flags: those filter what
