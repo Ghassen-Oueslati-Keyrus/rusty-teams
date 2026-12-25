@@ -377,6 +377,13 @@ pub fn mail_delta(folder: &str, fields: &str, since: &str) -> String {
     )
 }
 
+pub fn mail_states(folder: &str, top: usize) -> String {
+    format!(
+        "{}/messages?$select=id,isRead,flag&$orderby=receivedDateTime%20desc&$top={top}",
+        mail_folder(folder)
+    )
+}
+
 pub fn mail_older(folder: &str, fields: &str, before: &str, top: usize) -> String {
     format!(
         "{}/messages?$select={fields}&$filter=receivedDateTime%20lt%20{before}&$orderby=receivedDateTime%20desc&$top={top}",

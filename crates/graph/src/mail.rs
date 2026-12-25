@@ -133,6 +133,14 @@ pub enum MailChange {
     Removed(String),
 }
 
+/// The read and flag state of one message, without the rest of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageState {
+    pub id: String,
+    pub is_read: bool,
+    pub flagged: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailDeltaPage {
     pub changes: Vec<MailChange>,
@@ -313,6 +321,15 @@ impl Graph {
                 })
                 .collect()
         })
+    }
+
+    /// Read and flag state of a folder's newest messages. A delta link does not report a read
+    /// state changed in Outlook, measured on a real mailbox (`docs/fork-mail-qa.md`, bug 9),
+    /// so each poll compares these.
+    pub async fn mail_states(&self, folder_id: &str, top: usize) -> Result<Vec<MessageState>> {
+        let url = urls::mail_states(folder_id, top);
+        let body = self.mail_send(paged_request(url)).await?.body;
+        Ok(parse_states(&body))
     }
 
     /// Outlook's search over the whole mailbox, or one folder: what this device does not hold.
@@ -795,6 +812,22 @@ pub fn parse_message(item: &Value) -> Option<MailMessage> {
     })
 }
 
+pub fn parse_states(body: &Value) -> Vec<MessageState> {
+    body.get("value")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(MessageState {
+                id: item.get("id")?.as_str()?.to_owned(),
+                is_read: item.get("isRead")?.as_bool()?,
+                flagged: item.pointer("/flag/flagStatus").and_then(Value::as_str)
+                    == Some("flagged"),
+            })
+        })
+        .collect()
+}
+
 /// The messages of a search page; Outlook gives no removals here.
 pub fn parse_search(body: &Value) -> Vec<MailMessage> {
     body.get("value")
@@ -866,6 +899,30 @@ pub fn parse_attachments(body: &Value) -> Vec<MailAttachment> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn states_carry_read_and_flag_and_skip_what_lacks_them() {
+        let body = json!({ "value": [
+            { "id": "m1", "isRead": false, "flag": { "flagStatus": "flagged" } },
+            { "id": "m2", "isRead": true, "flag": { "flagStatus": "notFlagged" } },
+            { "id": "m3" }
+        ]});
+        assert_eq!(
+            parse_states(&body),
+            [
+                MessageState {
+                    id: "m1".into(),
+                    is_read: false,
+                    flagged: true
+                },
+                MessageState {
+                    id: "m2".into(),
+                    is_read: true,
+                    flagged: false
+                },
+            ]
+        );
+    }
 
     #[test]
     fn a_reply_draft_keeps_outlooks_recipients_and_quote() {

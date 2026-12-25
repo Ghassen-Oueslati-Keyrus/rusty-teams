@@ -16,12 +16,16 @@ use crate::mail_store::{Applied, MailStore};
 pub struct SyncConfig {
     /// How far back a round from scratch reaches. Older mail loads when the list scrolls.
     pub window: Duration,
+    /// How many of the newest messages each round compares read and flag state of, after
+    /// the delta: one request, about a screen and a half of the list.
+    pub state_check: usize,
 }
 
 impl Default for SyncConfig {
     fn default() -> Self {
         SyncConfig {
             window: Duration::days(30),
+            state_check: 100,
         }
     }
 }
@@ -106,6 +110,13 @@ pub async fn sync_folder<A: MailApi>(
             match page.delta_link {
                 Some(delta) => {
                     outcome.swept = store.finish_round(folder_id, &delta, now)?;
+                    if round.is_none() {
+                        // Delta misses read and flag changes made in Outlook.
+                        match api.states(folder_id, config.state_check).await {
+                            Ok(states) => outcome.upserts += store.apply_states(&states)?,
+                            Err(error) => log::info!("mail: states not read: {error}"),
+                        }
+                    }
                     return Ok(outcome);
                 }
                 // Neither link: Graph broke the protocol. Start over next time.
@@ -159,6 +170,7 @@ mod mail_sync_tests {
         answers: Mutex<VecDeque<ApiResult<MailDeltaPage>>>,
         asked: Mutex<Vec<String>>,
         older: Mutex<VecDeque<Vec<MailMessage>>>,
+        states: Mutex<Vec<graph::MessageState>>,
     }
 
     impl Scripted {
@@ -221,6 +233,14 @@ mod mail_sync_tests {
 
         async fn body(&self, _message_id: &str) -> ApiResult<MailBody> {
             Err(ApiError::Unexpected)
+        }
+
+        async fn states(
+            &self,
+            _folder_id: &str,
+            _top: usize,
+        ) -> ApiResult<Vec<graph::MessageState>> {
+            Ok(self.states.lock().unwrap().clone())
         }
 
         async fn update(&self, _message_id: &str, _update: MailUpdate) -> ApiResult<()> {
@@ -297,6 +317,44 @@ mod mail_sync_tests {
             store.folder_sync("inbox").unwrap().delta_link.as_deref(),
             Some("delta-1")
         );
+    }
+
+    /// Outlook's delta link does not report a read state changed in Outlook (measured on a
+    /// real mailbox): a later round compares the newest messages' state instead. A change of
+    /// ours still on its way keeps its value.
+    #[tokio::test]
+    async fn a_later_round_takes_read_and_flag_changed_in_outlook() {
+        let api = Scripted::new(vec![
+            page(
+                vec![upsert("m1", 19), upsert("m2", 20), upsert("m3", 21)],
+                None,
+                Some("delta-1"),
+            ),
+            page(Vec::new(), None, Some("delta-2")),
+        ]);
+        let store = store_with_inbox();
+        sync(&api, &store).await.unwrap();
+        // Ours, not yet in Outlook: m3 flagged here.
+        store
+            .triage(&["m3".to_owned()], &crate::Triage::Flag(true), now())
+            .unwrap();
+        let state = |id: &str, is_read, flagged| graph::MessageState {
+            id: id.into(),
+            is_read,
+            flagged,
+        };
+        *api.states.lock().unwrap() = vec![
+            state("m1", true, false),
+            state("m2", false, true),
+            state("m3", false, false),
+        ];
+        let outcome = sync(&api, &store).await.unwrap();
+        assert_eq!(outcome.upserts, 2, "m1 read, m2 flagged");
+        let rows = store.list("inbox", None, 10, false, false).unwrap();
+        let row = |key: &str| rows.iter().find(|row| row.key == key).unwrap();
+        assert_eq!(row("m1").unread, 0);
+        assert!(row("m2").flagged);
+        assert!(row("m3").flagged, "our flag waits for Outlook and stays");
     }
 
     #[tokio::test]

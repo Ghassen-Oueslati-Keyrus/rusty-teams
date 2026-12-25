@@ -101,6 +101,36 @@ impl MailStore {
         Ok(())
     }
 
+    /// Takes Outlook's read and flag state of cached messages, which delta does not report
+    /// when they change in Outlook. A change of ours still queued for Outlook wins. Returns how
+    /// many messages changed.
+    pub fn apply_states(&self, states: &[graph::MessageState]) -> Result<usize> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        let mut touched = BTreeSet::new();
+        let mut changed = 0;
+        for state in states {
+            let mut moved = false;
+            for action in [Triage::Read(state.is_read), Triage::Flag(state.flagged)] {
+                let queued: Option<i64> = transaction
+                    .prepare_cached(
+                        "SELECT 1 FROM pending_actions WHERE message_id = ?1 AND kind = ?2",
+                    )?
+                    .query_row(params![state.id, action.kind()], |row| row.get(0))
+                    .optional()?;
+                if queued.is_none()
+                    && set_local(&transaction, &state.id, &action, &mut touched)?.is_some()
+                {
+                    moved = true;
+                }
+            }
+            changed += usize::from(moved);
+        }
+        refresh_conversations(&transaction, &touched)?;
+        transaction.commit()?;
+        Ok(changed)
+    }
+
     /// Queued changes, oldest first.
     pub fn pending_actions(&self) -> Result<Vec<PendingAction>> {
         let connection = self.lock();

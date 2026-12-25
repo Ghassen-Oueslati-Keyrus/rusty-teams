@@ -7,7 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use graph::{
     DraftContent, Graph, MailAttachment, MailBody, MailDeltaPage, MailDraft, MailFolder,
-    MailMessage, MailUpdate, ReplyKind, WellKnownFolder,
+    MailMessage, MailUpdate, MessageState, ReplyKind, WellKnownFolder,
 };
 use tokio::sync::Semaphore;
 
@@ -103,6 +103,16 @@ pub trait MailApi: Send + Sync + 'static {
         message_id: &str,
         folder_id: &str,
     ) -> impl Future<Output = ApiResult<()>> + Send;
+
+    /// Read and flag state of the folder's newest messages, which delta misses when they
+    /// change in Outlook. Fakes without it report nothing.
+    fn states(
+        &self,
+        _folder_id: &str,
+        _top: usize,
+    ) -> impl Future<Output = ApiResult<Vec<MessageState>>> + Send {
+        async { Ok(Vec::new()) }
+    }
 
     // Drafts and attachments. Fakes that only sync leave these out.
 
@@ -267,6 +277,10 @@ impl MailApi for Graph {
         mapped(self.mail_older(folder_id, before).await)
     }
 
+    async fn states(&self, folder_id: &str, top: usize) -> ApiResult<Vec<MessageState>> {
+        mapped(self.mail_states(folder_id, top).await)
+    }
+
     async fn body(&self, message_id: &str) -> ApiResult<MailBody> {
         mapped(self.mail_body(message_id).await)
     }
@@ -369,6 +383,11 @@ impl<A: MailApi> MailApi for Limited<A> {
 
     async fn older(&self, folder_id: &str, before: DateTime<Utc>) -> ApiResult<Vec<MailMessage>> {
         self.run(|api| async move { api.older(folder_id, before).await })
+            .await
+    }
+
+    async fn states(&self, folder_id: &str, top: usize) -> ApiResult<Vec<MessageState>> {
+        self.run(|api| async move { api.states(folder_id, top).await })
             .await
     }
 

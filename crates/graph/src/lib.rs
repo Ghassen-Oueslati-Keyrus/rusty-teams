@@ -29,9 +29,9 @@ pub use library::DriveEntry;
 pub use mail::{
     ATTACHMENT_INLINE_LIMIT, DraftContent, Importance, MAIL_PAGE_SIZE, MAIL_SCOPE, MAIL_SEND_SCOPE,
     MailAddress, MailAttachment, MailBody, MailChange, MailDeltaPage, MailDraft, MailFolder,
-    MailMessage, MailUpdate, ReplyKind, WELL_KNOWN_FOLDERS, WellKnownFolder, graph_time,
-    parse_attachments, parse_body, parse_delta_page, parse_draft, parse_folders, parse_message,
-    parse_search,
+    MailMessage, MailUpdate, MessageState, ReplyKind, WELL_KNOWN_FOLDERS, WellKnownFolder,
+    graph_time, parse_attachments, parse_body, parse_delta_page, parse_draft, parse_folders,
+    parse_message, parse_search,
 };
 pub use mailbox::{
     MailboxWorkingHours, OutlookCategory, parse_master_categories, parse_working_hours,
