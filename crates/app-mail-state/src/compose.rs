@@ -58,6 +58,9 @@ pub struct ComposeSession {
     pub generation: u64,
     /// A file was refused: too large.
     pub refused_file: Option<String>,
+    /// Started here and not changed yet: closing throws it away, as Outlook does with a
+    /// reply nobody wrote in. A draft opened again from the drafts is never untouched.
+    pub untouched: bool,
 }
 
 struct Sending {
@@ -293,6 +296,7 @@ impl MailState {
             outlook: OutlookCopy::None,
             generation: self.compose.generation,
             refused_file: None,
+            untouched: true,
         });
         self.save_locally(Duration::ZERO, cx);
         // Outlook makes its reply draft now, so its quote is ready when the user stops typing.
@@ -340,6 +344,7 @@ impl MailState {
                     outlook,
                     generation: this.compose.generation,
                     refused_file: None,
+                    untouched: false,
                 });
                 this.save_to_outlook(Duration::ZERO, cx);
                 cx.notify();
@@ -361,6 +366,7 @@ impl MailState {
             return;
         };
         edit(&mut open.draft);
+        open.untouched = false;
         if recipients {
             open.draft.recipients_edited = true;
         }
@@ -413,6 +419,7 @@ impl MailState {
             cx.notify();
             return;
         }
+        open.untouched = false;
         let draft_id = open.draft.local_id.clone();
         open.draft
             .files
@@ -634,7 +641,11 @@ impl MailState {
 
     /// Closes the editor and keeps the draft, here and in Outlook's Drafts.
     pub fn close_compose(&mut self, cx: &mut Context<Self>) {
-        if self.compose.open.is_none() {
+        let Some(open) = self.compose.open.as_ref() else {
+            return;
+        };
+        if open.untouched {
+            self.discard_compose(cx);
             return;
         }
         self.flush_local(cx);
@@ -668,6 +679,18 @@ impl MailState {
         };
         let api = self.api.clone().filter(|_| !self.mode.read_only);
         let local_id = open.draft.local_id;
+        let Some(api) = api else {
+            // No Outlook (demo, read-only, before sign-in): only this device's copy goes.
+            cx.background_spawn(async move {
+                if let Err(error) = store.remove_local_draft(&local_id) {
+                    log::warn!("mail: a draft was not discarded: {}", error_kind(&error));
+                }
+            })
+            .detach();
+            cx.notify();
+            return;
+        };
+        let api = Some(api);
         let discarding = app_base::runtime::spawn(async move {
             mail::discard_draft(api.as_deref(), &store, &local_id).await
         });

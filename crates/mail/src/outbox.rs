@@ -29,6 +29,8 @@ pub async fn save_to_outlook<A: MailApi>(
         };
         let answer = draft.kind.reply_kind().is_some();
         let Some(linked) = store.link_server_draft(local_id, &made)? else {
+            // Discarded while Outlook made it: Outlook's copy is thrown away too.
+            move_to_deleted(api, store, &made.id).await?;
             return Ok(None);
         };
         draft = linked;
@@ -147,12 +149,17 @@ pub async fn discard_draft<A: MailApi>(
     let draft = store.local_draft(local_id)?;
     store.remove_local_draft(local_id)?;
     if let (Some(api), Some(server_id)) = (api, draft.and_then(|draft| draft.server_id)) {
-        let deleted = store.folder_id(WellKnownFolder::Deleted)?;
-        if let Some(deleted) = deleted {
-            match api.move_to(&server_id, &deleted).await {
-                Ok(()) | Err(ApiError::Refused { status: 404 }) => {}
-                Err(error) => log::info!("mail: a discarded draft stays in Outlook: {error}"),
-            }
+        move_to_deleted(api, store, &server_id).await?;
+    }
+    Ok(())
+}
+
+/// Moves a discarded draft's Outlook copy to Deleted Items, as Outlook's Discard does.
+async fn move_to_deleted<A: MailApi>(api: &A, store: &MailStore, server_id: &str) -> Result<()> {
+    if let Some(deleted) = store.folder_id(WellKnownFolder::Deleted)? {
+        match api.move_to(server_id, &deleted).await {
+            Ok(()) | Err(ApiError::Refused { status: 404 }) => {}
+            Err(error) => log::info!("mail: a discarded draft stays in Outlook: {error}"),
         }
     }
     Ok(())
@@ -220,6 +227,8 @@ mod outbox_tests {
     struct Outlook {
         calls: Mutex<Vec<String>>,
         send_answer: Mutex<Option<ApiResult<()>>>,
+        /// Runs while Outlook makes a reply draft: the user acting meanwhile.
+        while_making: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl Outlook {
@@ -260,6 +269,9 @@ mod outbox_tests {
         }
         async fn reply_draft(&self, message_id: &str, kind: ReplyKind) -> ApiResult<MailDraft> {
             self.record(format!("{kind:?} {message_id}"));
+            if let Some(meanwhile) = self.while_making.lock().unwrap().take() {
+                meanwhile();
+            }
             Ok(MailDraft {
                 id: "server-1".into(),
                 conversation_id: Some("c1".into()),
@@ -330,6 +342,35 @@ mod outbox_tests {
                 b"plan",
             )
             .unwrap();
+    }
+
+    /// Closed before Outlook's reply draft arrived: Outlook's copy must not stay in Drafts.
+    #[test]
+    fn a_draft_discarded_while_outlook_makes_it_is_thrown_away_there_too() {
+        let store = std::sync::Arc::new(MailStore::open_in_memory().unwrap());
+        store
+            .replace_folders(
+                &[(WellKnownFolder::Deleted, "deleted".into())],
+                &[MailFolder {
+                    id: "deleted".into(),
+                    display_name: "Deleted Items".into(),
+                    parent_folder_id: Some("root".into()),
+                    child_folder_count: 0,
+                    unread_item_count: 0,
+                    total_item_count: 0,
+                }],
+            )
+            .unwrap();
+        reply(&store);
+        let outlook = Outlook::default();
+        let discarding = store.clone();
+        *outlook.while_making.lock().unwrap() = Some(Box::new(move || {
+            discarding.remove_local_draft("local-1").unwrap();
+        }));
+        let saved = block_on(save_to_outlook(&outlook, &store, "local-1", None)).unwrap();
+        assert!(saved.is_none());
+        assert_eq!(outlook.calls(), ["Reply m1", "move server-1 deleted"]);
+        assert!(store.local_draft("local-1").unwrap().is_none());
     }
 
     #[test]

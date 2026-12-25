@@ -304,3 +304,56 @@ fn a_second_send_inside_undo_send_does_not_cancel_the_first(cx: &mut TestAppCont
     assert_eq!(sent_count(&mail, cx), before + 1, "the first one went");
     assert!(cx.update(|cx| mail.read(cx).sending_in().is_none()));
 }
+
+/// Outlook throws away a reply nobody wrote in: closing it leaves no draft behind, here or
+/// in Outlook. A draft opened again from the drafts stays, even unchanged.
+#[gpui_kit::test]
+fn a_reply_closed_unwritten_leaves_no_draft(cx: &mut TestAppContext) {
+    let (_, mail) = opened(cx);
+    let source = newest(&mail, cx);
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::Reply, Some(source.clone()), cx)
+    });
+    cx.run_until_parked();
+    let local_id = cx.update(|cx| mail.read(cx).compose().unwrap().draft.local_id.clone());
+    mail.update(cx, |mail, cx| mail.close_compose(cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert!(mail.compose().is_none());
+        assert_eq!(mail.draft_for("demo-conv-rollout"), None);
+    });
+    let store = cx.update(|cx| mail.read(cx).store.clone().unwrap());
+    assert!(
+        store.local_draft(&local_id).unwrap().is_none(),
+        "the unwritten reply is not kept"
+    );
+
+    // Written in, closed, opened again and closed unchanged: it stays.
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::Reply, Some(source.clone()), cx)
+    });
+    write(&mail, "Later", cx);
+    cx.run_until_parked();
+    mail.update(cx, |mail, cx| mail.close_compose(cx));
+    cx.run_until_parked();
+    mail.update(cx, |mail, cx| {
+        mail.start_compose(ComposeKind::Reply, Some(source), cx)
+    });
+    cx.run_until_parked();
+    let kept = cx.update(|cx| mail.read(cx).compose().unwrap().draft.local_id.clone());
+    mail.update(cx, |mail, cx| mail.close_compose(cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let mail = mail.read(cx);
+        assert_eq!(mail.draft_for("demo-conv-rollout"), Some(kept.as_str()));
+        assert!(
+            mail.store
+                .clone()
+                .unwrap()
+                .local_draft(&kept)
+                .unwrap()
+                .is_some()
+        );
+    });
+}
