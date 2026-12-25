@@ -16,6 +16,7 @@ I ran the app against the owner's real mailbox and compared it with Outlook on t
 | 7 | Search: Outlook's `hasattachments:yes` was taken as a word and found nothing. The spec names `hasattachments:`. | Only `has:attachment` was parsed. | `hasattachments:` / `hasattachment:` with `yes` or `true`. | `outlooks_attachment_form_is_a_filter_not_a_word` |
 | 8 | Mail read or flagged in Outlook stayed unread or unflagged here (the Inbox had 6 unread where Outlook had 2). | Outlook's delta link never reported these changes: `teams-probe mail-sync --delta-watch` watched it for 5 minutes, with and without `$orderby`, after a mail was marked unread in Outlook. | Each regular round also reads id, read state and flag of the folder's newest 100 messages (`MailApi::states`) and takes Outlook's values. A change of ours still queued keeps its value. Checked live: a mail marked read in Outlook showed read here within a minute. | `a_later_round_takes_read_and_flag_changed_in_outlook`, `states_carry_read_and_flag_and_skip_what_lacks_them` |
 | 8b | After bug 8's fix, the Inbox unread count fell to 0. | Those changes adjusted a folder count that Outlook had already counted them in. | After such changes, the folder's own count is read again from Outlook. | Same sync test |
+| 9 | Marking read or unflagging changed a label's width, and the triage buttons jumped between the Reply row and a row of their own, under the pointer. | Both button groups shared one wrapping row. | Two fixed rows (`mail_view.rs`). | Checked in the demo |
 
 Checked live after the fixes: Mail connects at start, `mail.sqlite3` is created, folder unread counts match Outlook (Inbox, GOS-ALERTS, OTN-ALERTS, TEAMS_CHATS, ZAIN ALERTS), unread rows match Outlook's bold rows, the previews are on one line, and the times read like Outlook's.
 
@@ -27,6 +28,8 @@ Checked in the demo with no problems: search with highlights and filter chips, t
 
 Not a bug: Undo looked broken twice, but both times the click came after the 6 s notice had gone.
 
+Review of the fixes since `aa946f48` (a fresh subagent): 4 findings. Fixed: a states answer older than a change of ours turned it back, and Outlook's unread count replaced ours while a change was queued (`outlook_state_older_than_a_change_of_ours_is_not_taken`). Not fixed: closing a brand-new reply within the instant its first save runs can leave a stray draft (narrow race, low). Answered: an untouched reply is discarded on close, as Outlook does; checked live that one leaves no draft.
+
 ## Differences from Outlook, not fixed (outside the spec, or open to choice)
 
 - Pinned mail: Outlook shows pinned mail at the top of the Inbox. We don't. Graph v1 has no pin property.
@@ -37,14 +40,13 @@ Not a bug: Undo looked broken twice, but both times the click came after the 6 s
 
 ## Still to do
 
-DNS failed from about 11:00 to 13:00 UTC on 25 Dec and is back. Done since: bug 8, and paging through GOS-ALERTS (350 mail) with the count matching Outlook.
+DNS failed from about 11:00 to 13:00 UTC on 25 Dec and is back. Checked live since, all fine: paging through GOS-ALERTS (350 mail) with its count matching Outlook; mark unread and flag from the app reached Outlook (Inbox count matched), then set back; a new mail to the test address with Done landed in Outlook Drafts with the "Rusty Teams" category, then deleted there.
+
+Not yet checked live:
 
 1. On the real account, comparing with Outlook in Chrome:
    - HTML mail, pictures (blocked, then shown), attachments, Open in Outlook;
    - Outlook search, and `hasattachments:yes`;
-   - mark read/unread and flag/unflag, checked in Outlook, then set back;
-   - a reply to the test address, Done → in Outlook Drafts with the "Rusty Teams" category, then discard;
-   - Reply, then close without writing: nothing in Outlook Drafts or Deleted Items beyond the discarded copy;
    - the Agents menu with the stand-in agent; the MCP tools with the setting on and off;
    - offline, then back online.
-2. Add the results to `docs/fork-mail.md`, and get a fresh review of the fixes since `aa946f48`.
+2. Add the results to `docs/fork-mail.md`.
