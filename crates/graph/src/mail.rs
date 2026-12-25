@@ -205,6 +205,17 @@ impl Graph {
         Ok(self.session().send(request, &Self::mail_scope()).await?)
     }
 
+    /// Unread messages in one folder, as Outlook counts them.
+    pub async fn mail_folder_unread(&self, folder_id: &str) -> Result<u64> {
+        let url = format!("{}?$select=unreadItemCount", urls::mail_folder(folder_id));
+        let body = self
+            .mail_send(mail_request(Method::Get, url.clone(), None, &[]))
+            .await?
+            .body;
+        parse_unread_count(&body)
+            .ok_or_else(|| Error::from(session::Error::api(200, &url, Value::Null)))
+    }
+
     /// Unread messages in the Inbox (`/me/mailFolders/inbox?$select=unreadItemCount`).
     pub async fn inbox_unread_count(&self) -> Result<u64> {
         let url = format!("{}?$select=unreadItemCount", urls::mail_folder("inbox"));

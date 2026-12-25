@@ -113,6 +113,13 @@ pub trait MailApi: Send + Sync + 'static {
     ) -> impl Future<Output = ApiResult<Vec<MessageState>>> + Send {
         async { Ok(Vec::new()) }
     }
+    /// Unread messages of a folder as Outlook counts them. Fakes without it report none.
+    fn folder_unread(
+        &self,
+        _folder_id: &str,
+    ) -> impl Future<Output = ApiResult<Option<u32>>> + Send {
+        async { Ok(None) }
+    }
 
     // Drafts and attachments. Fakes that only sync leave these out.
 
@@ -281,6 +288,11 @@ impl MailApi for Graph {
         mapped(self.mail_states(folder_id, top).await)
     }
 
+    async fn folder_unread(&self, folder_id: &str) -> ApiResult<Option<u32>> {
+        mapped(self.mail_folder_unread(folder_id).await)
+            .map(|count| Some(u32::try_from(count).unwrap_or(u32::MAX)))
+    }
+
     async fn body(&self, message_id: &str) -> ApiResult<MailBody> {
         mapped(self.mail_body(message_id).await)
     }
@@ -388,6 +400,11 @@ impl<A: MailApi> MailApi for Limited<A> {
 
     async fn states(&self, folder_id: &str, top: usize) -> ApiResult<Vec<MessageState>> {
         self.run(|api| async move { api.states(folder_id, top).await })
+            .await
+    }
+
+    async fn folder_unread(&self, folder_id: &str) -> ApiResult<Option<u32>> {
+        self.run(|api| async move { api.folder_unread(folder_id).await })
             .await
     }
 

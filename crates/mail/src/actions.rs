@@ -131,6 +131,14 @@ impl MailStore {
         Ok(changed)
     }
 
+    /// Outlook's unread count of a folder, after changes this device only learnt of.
+    pub fn set_folder_unread(&self, folder_id: &str, unread: u32) -> Result<()> {
+        self.lock()
+            .prepare_cached("UPDATE folders SET unread = ?2 WHERE id = ?1")?
+            .execute(params![folder_id, unread])?;
+        Ok(())
+    }
+
     /// Queued changes, oldest first.
     pub fn pending_actions(&self) -> Result<Vec<PendingAction>> {
         let connection = self.lock();

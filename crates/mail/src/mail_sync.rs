@@ -113,7 +113,16 @@ pub async fn sync_folder<A: MailApi>(
                     if round.is_none() {
                         // Delta misses read and flag changes made in Outlook.
                         match api.states(folder_id, config.state_check).await {
-                            Ok(states) => outcome.upserts += store.apply_states(&states)?,
+                            Ok(states) => {
+                                let changed = store.apply_states(&states)?;
+                                outcome.upserts += changed;
+                                // The folder count may hold these already: Outlook's wins.
+                                if changed > 0
+                                    && let Ok(Some(unread)) = api.folder_unread(folder_id).await
+                                {
+                                    store.set_folder_unread(folder_id, unread)?;
+                                }
+                            }
                             Err(error) => log::info!("mail: states not read: {error}"),
                         }
                     }
@@ -243,6 +252,10 @@ mod mail_sync_tests {
             Ok(self.states.lock().unwrap().clone())
         }
 
+        async fn folder_unread(&self, _folder_id: &str) -> ApiResult<Option<u32>> {
+            Ok(Some(7))
+        }
+
         async fn update(&self, _message_id: &str, _update: MailUpdate) -> ApiResult<()> {
             Ok(())
         }
@@ -355,6 +368,9 @@ mod mail_sync_tests {
         assert_eq!(row("m1").unread, 0);
         assert!(row("m2").flagged);
         assert!(row("m3").flagged, "our flag waits for Outlook and stays");
+        let inbox = store.folders().unwrap();
+        let inbox = inbox.iter().find(|folder| folder.id == "inbox").unwrap();
+        assert_eq!(inbox.unread, 7, "Outlook's count, not ours adjusted twice");
     }
 
     #[tokio::test]
